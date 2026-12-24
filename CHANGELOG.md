@@ -1,6 +1,8 @@
 # Journal des versions
 
-## À venir
+## 0.9.0 — 2026-12-24
+
+Compatible avec les 0.3.x à 0.8.2 (même protocole) : clients et serveur peuvent être mis à jour séparément. Les versions précédentes ne sont plus proposées au téléchargement.
 
 - **Installation guidée du serveur** : sous Linux, `deploy/installer-serveur.sh` pose quelques questions (adresse, port, certificat, mots de passe) et installe le serveur : certificat Let's Encrypt renouvelé automatiquement ou auto-signé, service systemd, pare-feu.
 - Le module WebAssembly du client web ne contient plus les chemins de la machine qui l'a construit.

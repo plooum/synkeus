@@ -9,7 +9,7 @@
 # clair sont remplacés par leur empreinte (notez-les avant).
 #
 #   sudo sh mettre-a-jour-serveur.sh            # dernière version publiée
-#   sudo sh mettre-a-jour-serveur.sh 0.3.0      # version précise
+#   sudo sh mettre-a-jour-serveur.sh 0.9.0      # version précise
 #
 # Depuis un autre ordinateur :
 #   ssh serveur 'sudo sh -s' < deploy/mettre-a-jour-serveur.sh

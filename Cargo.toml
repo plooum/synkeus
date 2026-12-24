@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/proto", "crates/e2e", "crates/server", "crates/core", "crates/system", "crates/client", "crates/web"]
 
 [workspace.package]
-version = "0.8.2"
+version = "0.9.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/plooum/synkeus"
