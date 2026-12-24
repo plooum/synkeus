@@ -46,8 +46,16 @@ L'essentiel est en place. Il reste à terminer :
 - [ ] **macOS** : afficher le curseur de l'ordinateur distant et ceux des contrôleurs
 - [ ] **Installateurs signés** pour Windows et macOS, sans avertissement à l'ouverture
 - [ ] **Interface en anglais** : application, tableau de bord et script d'installation
+- [ ] **Client Android, prise en main** : contrôler un ordinateur depuis un téléphone ou une tablette, avec gestes tactiles et clavier virtuel
+- [ ] **Client Android, hôte** : partager l'écran de l'appareil et le laisser contrôler, après autorisation (capture d'écran et service d'accessibilité)
+- [ ] **Client iPhone et iPad, prise en main** : contrôler un ordinateur depuis l'appareil, avec gestes tactiles et clavier virtuel
+- [ ] **Client iPhone et iPad, hôte** : partager l'écran de l'appareil, en affichage seul
 
-Limite connue : sous Linux, le service système et l'accès sans surveillance complet demandent X11, car Wayland impose une autorisation du bureau.
+Limites connues :
+
+- **Linux** : le service système et l'accès sans surveillance complet demandent X11, car Wayland impose une autorisation du bureau.
+- **Android** (hôte, à venir) : le système demande une autorisation à chaque partage d'écran, ce qui exclut un accès sans surveillance complet. Le contrôle demande en plus d'activer à la main le service d'accessibilité.
+- **iPhone et iPad** (hôte, à venir) : iOS ne permet pas à une application de contrôler l'appareil à distance. L'écran pourra seulement être vu, et le partage devra être lancé sur l'appareil.
 
 ## Télécharger
 

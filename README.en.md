@@ -48,8 +48,16 @@ The essentials are in place. Still to be completed:
 - [ ] **macOS**: show the remote computer's cursor and the controllers' cursors
 - [ ] **Signed installers** for Windows and macOS, with no warning when opened
 - [ ] **English interface**: application, dashboard and installation script
+- [ ] **Android client, controller**: control a computer from a phone or tablet, with touch gestures and an on-screen keyboard
+- [ ] **Android client, host**: share the device's screen and let it be controlled, once authorised (screen capture and accessibility service)
+- [ ] **iPhone and iPad client, controller**: control a computer from the device, with touch gestures and an on-screen keyboard
+- [ ] **iPhone and iPad client, host**: share the device's screen, view only
 
-Known limitation: on Linux, the system service and full unattended access require X11, because Wayland imposes a desktop permission.
+Known limitations:
+
+- **Linux**: the system service and full unattended access require X11, because Wayland imposes a desktop permission.
+- **Android** (host, planned): the system asks for permission each time the screen is shared, which rules out full unattended access. Control also requires turning on the accessibility service by hand.
+- **iPhone and iPad** (host, planned): iOS does not let an application control the device remotely. The screen can only be viewed, and sharing must be started on the device.
 
 ## Download
 
