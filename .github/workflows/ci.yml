@@ -1,0 +1,74 @@
+# Vérifications à chaque envoi : formatage, Clippy et tests sous Linux et
+# Windows. macOS a son propre workflow (ci-macos.yml) : les machines macOS de
+# GitHub manquent souvent, et leur absence ne doit pas marquer celui-ci en échec.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Formatage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  check:
+    name: Clippy et tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: Windows
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Dépendances système (Linux)
+        if: runner.os == 'Linux'
+        run: .github/scripts/linux-deps.sh
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Tests complets sous Linux seulement : le cœur (OpenH264, chiffrement)
+      # est le même partout et long à recompiler. Windows (et macOS, dans
+      # ci-macos.yml) testent le code qui leur est propre (services,
+      # protocole) ; Clippy vérifie tout.
+      # L'application de bureau n'a pas de tests.
+      - name: Tests
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            cargo test --workspace --exclude synkeus-client --locked
+          else
+            cargo test -p synkeus-system -p synkeus-proto --locked
+          fi
+        shell: bash
+
+  docker:
+    name: Image Docker du serveur
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t synkeus-server .

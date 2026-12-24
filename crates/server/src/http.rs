@@ -1,0 +1,542 @@
+//! Aiguillage des requêtes HTTP reçues sur le port du serveur :
+//!
+//! * WebSocket sur `/api/live` : état du serveur en direct, pour le tableau
+//!   de bord (connexion admin exigée) ;
+//! * WebSocket sur `/api/client` : client web (connexion admin exigée, qui
+//!   tient lieu de mot de passe du serveur) ;
+//! * tout autre WebSocket : protocole Synkeus des clients ([`crate::conn`]) ;
+//! * sinon : pages du tableau de bord (intégrées au binaire), API de
+//!   connexion et gestion des mots de passe des clients (admin exigé).
+//!
+//! Seul le mot de passe d'administration ouvre le tableau de bord : ceux des
+//! clients ne servent qu'à connecter un appareil.
+//!
+//! Une seule requête par connexion HTTP (pas de keep-alive) : le tableau de
+//! bord n'en fait que quelques-unes.
+
+use std::collections::HashMap;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use rand::Rng;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::access::ClientPasswords;
+use crate::config::Config;
+use crate::hub::Hub;
+
+const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_HEAD: usize = 16 * 1024;
+const MAX_BODY: usize = 4 * 1024;
+/// Durée d'une connexion au tableau de bord.
+const ADMIN_SESSION: Duration = Duration::from_secs(12 * 3600);
+const COOKIE: &str = "synkeus_admin";
+/// Intervalle de vérification de l'état, pour le direct.
+const LIVE_TICK: Duration = Duration::from_millis(500);
+
+/// Fichiers du tableau de bord : chemin, type, contenu.
+const FILES: &[(&str, &str, &[u8])] = &[
+    ("/", "text/html; charset=utf-8", include_bytes!("../web/index.html")),
+    (
+        "/tableau.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../web/tableau.css"),
+    ),
+    (
+        "/tableau.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/tableau.js"),
+    ),
+    ("/logo.png", "image/png", include_bytes!("../../client/ui/logo.png")),
+    (
+        "/controle.html",
+        "text/html; charset=utf-8",
+        include_bytes!("../web/controle.html"),
+    ),
+    (
+        "/controle.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/controle.js"),
+    ),
+    (
+        "/h264.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../client/ui/h264.js"),
+    ),
+    (
+        "/zoom.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../client/ui/zoom.js"),
+    ),
+    (
+        "/pointeurs.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../client/ui/pointeurs.js"),
+    ),
+    // Construits par crates/web/construire.sh.
+    (
+        "/wasm/synkeus_web.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/wasm/synkeus_web.js"),
+    ),
+    (
+        "/wasm/synkeus_web_bg.wasm",
+        "application/wasm",
+        include_bytes!("../web/wasm/synkeus_web_bg.wasm"),
+    ),
+];
+
+/// Connexions au tableau de bord en cours : jeton → expiration.
+#[derive(Default)]
+pub struct Admin {
+    sessions: Mutex<HashMap<String, Instant>>,
+}
+
+impl Admin {
+    fn open(&self) -> String {
+        let token = hex::encode(rand::rng().random::<[u8; 32]>());
+        let mut s = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        s.retain(|_, exp| *exp > now);
+        s.insert(token.clone(), now + ADMIN_SESSION);
+        token
+    }
+
+    fn valid(&self, token: Option<&str>) -> bool {
+        let Some(token) = token else { return false };
+        let s = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        s.get(token).is_some_and(|exp| *exp > Instant::now())
+    }
+
+    fn close(&self, token: Option<&str>) {
+        if let Some(token) = token {
+            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(token);
+        }
+    }
+}
+
+struct Request {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn is_websocket(&self) -> bool {
+        self.header("upgrade")
+            .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+    }
+
+    /// Requête venue d'une page de ce serveur (ou d'un programme, sans
+    /// `Origin`) : protège les WebSocket authentifiés par cookie des pages
+    /// d'autres sites, même voisins (sous-domaines).
+    fn same_origin(&self) -> bool {
+        let Some(origin) = self.header("origin") else {
+            return true;
+        };
+        let host = origin.split_once("://").map_or(origin, |(_, h)| h);
+        self.header("host").is_some_and(|h| h.eq_ignore_ascii_case(host))
+    }
+
+    fn cookie(&self, name: &str) -> Option<&str> {
+        self.header("cookie")?.split(';').find_map(|kv| {
+            let (k, v) = kv.trim().split_once('=')?;
+            (k == name).then_some(v)
+        })
+    }
+}
+
+/// Lit l'en-tête de la requête (et ce qui a pu le suivre).
+async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<(Request, Vec<u8>)> {
+    let mut buf = Vec::with_capacity(1024);
+    let end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if buf.len() > MAX_HEAD {
+            return None;
+        }
+        let mut chunk = [0u8; 2048];
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    };
+    let head = std::str::from_utf8(&buf[..end]).ok()?;
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let (method, target) = (first.next()?.to_string(), first.next()?);
+    let path = target.split('?').next().unwrap_or("/").to_string();
+    let headers = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    Some((Request { method, path, headers }, buf))
+}
+
+/// Ce que partagent toutes les connexions.
+pub struct Shared {
+    pub hub: Arc<Hub>,
+    pub cfg: Arc<Config>,
+    pub admin: Admin,
+    pub passwords: Arc<ClientPasswords>,
+}
+
+pub async fn serve<S>(mut stream: S, addr: String, shared: Arc<Shared>)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let Ok(Some((req, buf))) = timeout(HEAD_TIMEOUT, read_head(&mut stream)).await else {
+        return tracing::debug!("{addr} : requête HTTP illisible");
+    };
+    let replay = Replay {
+        prefix: buf,
+        pos: 0,
+        inner: stream,
+    };
+    let hub = shared.hub.clone();
+    let passwords = shared.passwords.clone();
+    if req.is_websocket() {
+        let authed = shared.cfg.admin_password.is_some() && req.same_origin() && shared.admin.valid(req.cookie(COOKIE));
+        match req.path.as_str() {
+            "/api/live" => live(replay, authed, req.cookie(COOKIE).map(String::from), shared).await,
+            "/api/client" if authed => crate::conn::serve(replay, addr, hub, passwords, true).await,
+            _ => crate::conn::serve(replay, addr, hub, passwords, false).await,
+        }
+        return;
+    }
+    let mut stream = replay;
+    let body_start = stream.pos_after_head();
+    let response = route(&mut stream, &req, body_start, &addr, &shared).await;
+    let _ = stream.inner.write_all(&response).await;
+    let _ = stream.inner.shutdown().await;
+}
+
+async fn route<S: AsyncRead + Unpin>(
+    stream: &mut Replay<S>,
+    req: &Request,
+    body_start: usize,
+    addr: &str,
+    shared: &Shared,
+) -> Vec<u8> {
+    let Shared {
+        hub,
+        cfg,
+        admin,
+        passwords,
+    } = shared;
+    let authed = admin.valid(req.cookie(COOKIE));
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET" | "HEAD", path) => {
+            if path == "/api/etat" {
+                if !authed {
+                    return json(401, r#"{"erreur":"connexion requise"}"#, &[]);
+                }
+                let body = serde_json::to_string(&hub.overview()).expect("sérialisable");
+                return json(200, &body, &[]);
+            }
+            if path == "/api/acces" {
+                if !authed {
+                    return json(401, r#"{"erreur":"connexion requise"}"#, &[]);
+                }
+                return json(200, &access_list(passwords).to_string(), &[]);
+            }
+            if path == "/api/session" {
+                let body = serde_json::json!({
+                    "connecte": authed,
+                    "active": cfg.admin_password.is_some(),
+                    "version": env!("CARGO_PKG_VERSION"),
+                });
+                return json(200, &body.to_string(), &[]);
+            }
+            match FILES.iter().find(|(p, _, _)| *p == path) {
+                Some((_, mime, data)) => response(200, mime, data, &[]),
+                None => response(404, "text/plain; charset=utf-8", "Page introuvable".as_bytes(), &[]),
+            }
+        }
+        ("POST", "/api/connexion") => {
+            let Some(expected) = &cfg.admin_password else {
+                return json(403, r#"{"erreur":"tableau de bord désactivé"}"#, &[]);
+            };
+            let Some(body) = read_body(stream, req, body_start).await else {
+                return json(400, r#"{"erreur":"requête invalide"}"#, &[]);
+            };
+            let given = serde_json::from_slice::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v.get("mot_de_passe").and_then(|p| p.as_str()).map(String::from))
+                .unwrap_or_default();
+            let (admin_hash, client_hash) = (expected.clone(), cfg.password.clone());
+            let (ok, shared_with_clients) = crate::secret::run(move || {
+                let ok = admin_hash.verify(&given);
+                (ok, ok && client_hash.is_some_and(|c| c.verify(&given)))
+            })
+            .await;
+            if shared_with_clients {
+                // Deux empreintes ne se comparent pas au démarrage : vérifié ici.
+                tracing::error!("admin_password est identique à password : tableau de bord refusé");
+                return json(
+                    403,
+                    r#"{"erreur":"admin_password doit être différent de password"}"#,
+                    &[],
+                );
+            }
+            if !ok {
+                tracing::warn!("{addr} : mot de passe du tableau de bord incorrect");
+                // Ralentit les essais en série.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                return json(401, r#"{"erreur":"mot de passe incorrect"}"#, &[]);
+            }
+            tracing::info!("{addr} : connexion au tableau de bord");
+            let cookie = format!(
+                "{COOKIE}={}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={}",
+                admin.open(),
+                ADMIN_SESSION.as_secs()
+            );
+            json(200, "{}", &[("Set-Cookie", &cookie)])
+        }
+        ("POST", "/api/acces" | "/api/acces/supprimer") => {
+            // Le cookie est en SameSite=Strict ; l'origine est vérifiée en plus.
+            if !authed || !req.same_origin() {
+                return json(401, r#"{"erreur":"connexion requise"}"#, &[]);
+            }
+            let Some(body) = read_body(stream, req, body_start).await else {
+                return json(400, r#"{"erreur":"requête invalide"}"#, &[]);
+            };
+            let body = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
+            let field = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if req.path == "/api/acces" {
+                let password = field("mot_de_passe");
+                let (passwords, name) = (passwords.clone(), field("nom"));
+                match crate::secret::run(move || passwords.create(&name, Some(password.as_str()))).await {
+                    Ok((view, clear)) => {
+                        tracing::info!("{addr} : mot de passe client « {} » créé", view.nom);
+                        let out = serde_json::json!({ "acces": view, "mot_de_passe": clear });
+                        json(200, &out.to_string(), &[])
+                    }
+                    Err(e) => json(400, &serde_json::json!({ "erreur": e }).to_string(), &[]),
+                }
+            } else {
+                let id = field("id");
+                let Some(name) = passwords.remove(&id) else {
+                    return json(404, r#"{"erreur":"mot de passe introuvable"}"#, &[]);
+                };
+                let n = hub.disconnect_access(&id);
+                tracing::info!("{addr} : mot de passe client « {name} » supprimé, {n} appareil(s) déconnecté(s)");
+                json(200, &serde_json::json!({ "deconnectes": n }).to_string(), &[])
+            }
+        }
+        ("POST", "/api/deconnexion") => {
+            admin.close(req.cookie(COOKIE));
+            let cookie = format!("{COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
+            json(200, "{}", &[("Set-Cookie", &cookie)])
+        }
+        _ => response(
+            405,
+            "text/plain; charset=utf-8",
+            "Méthode non autorisée".as_bytes(),
+            &[],
+        ),
+    }
+}
+
+async fn read_body<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request, body_start: usize) -> Option<Vec<u8>> {
+    let len: usize = req.header("content-length")?.parse().ok()?;
+    if len > MAX_BODY {
+        return None;
+    }
+    let mut body = stream.prefix.get(body_start..).unwrap_or_default().to_vec();
+    while body.len() < len {
+        let mut chunk = [0u8; 1024];
+        let n = timeout(HEAD_TIMEOUT, stream.inner.read(&mut chunk)).await.ok()?.ok()?;
+        if n == 0 {
+            return None;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    body.truncate(len);
+    Some(body)
+}
+
+/// Mots de passe des clients, pour le tableau de bord.
+fn access_list(passwords: &ClientPasswords) -> serde_json::Value {
+    serde_json::json!({
+        "ouvert": passwords.is_open(),
+        "fichier": passwords.has_config_password(),
+        "mots_de_passe": passwords.list(),
+    })
+}
+
+/// État du serveur poussé au tableau de bord à chaque changement.
+async fn live<S>(stream: Replay<S>, allowed: bool, token: Option<String>, shared: Arc<Shared>)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
+        return;
+    };
+    let (mut sink, mut incoming) = ws.split();
+    if !allowed {
+        let _ = sink.send(Message::text(r#"{"erreur":"connexion requise"}"#)).await;
+        let _ = sink.close().await;
+        return;
+    }
+    let mut last = String::new();
+    let mut tick = tokio::time::interval(LIVE_TICK);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if !shared.admin.valid(token.as_deref()) {
+                    let _ = sink.send(Message::text(r#"{"erreur":"connexion expirée"}"#)).await;
+                    break;
+                }
+                let now = serde_json::to_string(&shared.hub.overview()).expect("sérialisable");
+                if now != last {
+                    if sink.send(Message::text(now.clone())).await.is_err() {
+                        break;
+                    }
+                    last = now;
+                }
+            }
+            msg = incoming.next() => match msg {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+        }
+    }
+    let _ = sink.close().await;
+}
+
+fn json(status: u16, body: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+    response(status, "application/json", body.as_bytes(), extra)
+}
+
+fn response(status: u16, mime: &str, body: &[u8], extra: &[(&str, &str)]) -> Vec<u8> {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        _ => "Method Not Allowed",
+    };
+    let mut head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\
+         Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
+         Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n",
+        body.len()
+    );
+    for (k, v) in extra {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    let mut out = head.into_bytes();
+    out.extend_from_slice(body);
+    out
+}
+
+/// Flux qui rend d'abord les octets déjà lus (l'en-tête HTTP), puis la suite.
+struct Replay<S> {
+    prefix: Vec<u8>,
+    pos: usize,
+    inner: S,
+}
+
+impl<S> Replay<S> {
+    /// Position du corps de la requête dans les octets déjà lus.
+    fn pos_after_head(&self) -> usize {
+        self.prefix
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .map_or(self.prefix.len(), |p| p + 4)
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Replay<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        if self.pos < self.prefix.len() {
+            let n = buf.remaining().min(self.prefix.len() - self.pos);
+            let start = self.pos;
+            buf.put_slice(&self.prefix[start..start + n]);
+            self.pos += n;
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Replay<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, data)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn head_and_replay() {
+        let raw = b"POST /api/connexion?x=1 HTTP/1.1\r\nHost: a\r\nCookie: a=1; synkeus_admin=abc\r\nContent-Length: 2\r\n\r\n{}";
+        let mut input = &raw[..];
+        let (req, buf) = read_head(&mut input).await.unwrap();
+        assert_eq!((req.method.as_str(), req.path.as_str()), ("POST", "/api/connexion"));
+        assert_eq!(req.cookie(COOKIE), Some("abc"));
+        assert!(!req.is_websocket());
+        let mut replay = Replay {
+            prefix: buf,
+            pos: 0,
+            inner: &b""[..],
+        };
+        let start = replay.pos_after_head();
+        assert_eq!(read_body(&mut replay, &req, start).await.unwrap(), b"{}");
+        let mut all = Vec::new();
+        replay.read_to_end(&mut all).await.unwrap();
+        assert_eq!(all, raw);
+    }
+
+    async fn parse(extra: &str) -> Request {
+        let raw = format!("GET /api/client HTTP/1.1\r\nHost: relais.exemple:8443\r\nUpgrade: websocket\r\n{extra}\r\n");
+        read_head(&mut raw.as_bytes()).await.unwrap().0
+    }
+
+    #[tokio::test]
+    async fn origin() {
+        assert!(parse("").await.same_origin(), "programme sans Origin");
+        assert!(parse("Origin: https://relais.exemple:8443\r\n").await.same_origin());
+        assert!(!parse("Origin: https://ha.relais.exemple\r\n").await.same_origin());
+        assert!(!parse("Origin: https://relais.exemple\r\n").await.same_origin());
+    }
+
+    #[test]
+    fn admin_tokens() {
+        let admin = Admin::default();
+        let t = admin.open();
+        assert!(admin.valid(Some(&t)));
+        assert!(!admin.valid(Some("autre")));
+        assert!(!admin.valid(None));
+        admin.close(Some(&t));
+        assert!(!admin.valid(Some(&t)));
+    }
+}

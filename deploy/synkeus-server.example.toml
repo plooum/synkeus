@@ -1,0 +1,45 @@
+# Configuration du serveur SynKeus.
+# Copiez ce fichier en « synkeus-server.toml » (lu automatiquement dans le
+# dossier courant) ou indiquez-le avec --config. Les options de la ligne de
+# commande et les variables SYNKEUS_* l'emportent sur ce fichier.
+
+# Adresse et port d'écoute.
+listen = "0.0.0.0:8443"
+
+# Nombre de chiffres des numéros attribués aux appareils (3 à 12).
+# Un numéro déjà attribué ne change jamais, même si vous modifiez ce réglage.
+id_length = 9
+
+# Mots de passe : le serveur ne garde que leur empreinte Argon2id. Écrits en
+# clair ci-dessous, ils sont remplacés par leur empreinte au démarrage si le
+# serveur peut modifier ce fichier, sinon par :
+#   sudo synkeus-server --config <ce fichier> --hash-config
+# Notez-les ailleurs : ils ne pourront plus être relus ici.
+
+# Mot de passe d'administration du tableau de bord web
+# (https://<serveur>:8443/) : appareils en ligne, sessions en direct et
+# mots de passe des clients. Sans lui, le tableau de bord est désactivé.
+# Il ne permet pas de connecter un client, et doit différer de « password ».
+# admin_password = "un mot de passe d'administration solide"
+
+# Mot de passe commun accepté des clients. Préférez des mots de passe par
+# client ou par groupe, créés depuis le tableau de bord (enregistrés dans
+# data_dir/mots-de-passe.json) ; celui-ci reste accepté à côté. Sans aucun
+# mot de passe, n'importe qui peut se connecter.
+# password = "un mot de passe solide"
+
+# Dossier des données : numéros attribués, mots de passe des clients et
+# certificat auto-signé.
+data_dir = "data"
+
+[tls]
+# Désactivez TLS uniquement derrière un proxy inverse HTTPS (Caddy, nginx…).
+enabled = true
+
+# Certificat et clé (PEM), par exemple ceux de Let's Encrypt :
+# cert = "/etc/letsencrypt/live/synkeus.exemple.org/fullchain.pem"
+# key = "/etc/letsencrypt/live/synkeus.exemple.org/privkey.pem"
+
+# Sans certificat, le serveur en génère un auto-signé pour ces noms. Les
+# clients devront alors approuver son empreinte, affichée au démarrage.
+self_signed_names = ["localhost", "127.0.0.1"]

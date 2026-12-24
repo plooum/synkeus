@@ -1,0 +1,171 @@
+//! Modes sans fenêtre de l'exécutable, pour le service système :
+//!
+//! * `--service --config-dir <dossier>` : superviseur (lancé par le système) ;
+//! * `--agent --config-dir <dossier>` : agent, lancé par le superviseur dans
+//!   la session graphique active ;
+//! * `--install-system-service <fichier>` / `--uninstall-system-service` :
+//!   installation, relancée avec les droits d'administration par l'interface.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use synkeus_core::config::{self, Config};
+use synkeus_core::{Core, Event};
+use synkeus_system::machine::{self, AgentStatus};
+
+pub const INSTALL_ARG: &str = "--install-system-service";
+pub const UNINSTALL_ARG: &str = "--uninstall-system-service";
+
+/// Mode demandé sur la ligne de commande, s'il ne s'agit pas de l'interface.
+pub enum Mode {
+    Service(PathBuf),
+    Agent(PathBuf),
+    Install(PathBuf),
+    Uninstall,
+}
+
+pub fn mode(args: &[String]) -> Option<Mode> {
+    let value = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .map(PathBuf::from)
+    };
+    let config_dir = || value(machine::CONFIG_DIR_ARG).unwrap_or_else(machine::config_dir);
+    if args.iter().any(|a| a == machine::SERVICE_ARG) {
+        Some(Mode::Service(config_dir()))
+    } else if args.iter().any(|a| a == machine::AGENT_ARG) {
+        Some(Mode::Agent(config_dir()))
+    } else if let Some(file) = value(INSTALL_ARG) {
+        Some(Mode::Install(file))
+    } else if args.iter().any(|a| a == UNINSTALL_ARG) {
+        Some(Mode::Uninstall)
+    } else {
+        None
+    }
+}
+
+/// Exécute le mode demandé ; renvoie le code de sortie du processus.
+pub fn run(mode: Mode) -> i32 {
+    let result = match mode {
+        Mode::Service(dir) => synkeus_system::current_exe()
+            .context("exécutable introuvable")
+            .and_then(|exe| machine::run_supervisor(&exe, &dir)),
+        Mode::Agent(dir) => run_agent(&dir),
+        Mode::Install(file) => install(&file),
+        Mode::Uninstall => uninstall(),
+    };
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            tracing::error!("{e:#}");
+            eprintln!("Synkeus : {e:#}");
+            1
+        }
+    }
+}
+
+/// Réglages transmis par l'interface à l'installation privilégiée.
+pub fn setup_for_machine(user: &Config) -> Config {
+    Config {
+        server_address: user.server_address.clone(),
+        server_key: user.server_key.clone(),
+        trusted_certificates: user.trusted_certificates.clone(),
+        unattended_password_hash: user.unattended_password_hash.clone(),
+        video: user.video.clone(),
+        share_clipboard: user.share_clipboard,
+        ..Config::default()
+    }
+}
+
+/// Installation (droits d'administration) : configuration de la machine,
+/// puis inscription et démarrage du service.
+fn install(setup_file: &Path) -> Result<()> {
+    let setup: Config = serde_json::from_slice(&std::fs::read(setup_file).context("lecture des réglages")?)
+        .context("réglages illisibles")?;
+    anyhow::ensure!(
+        !setup.unattended_password_hash.is_empty(),
+        "un mot de passe d'accès sans surveillance est nécessaire"
+    );
+    let dir = machine::prepare_config_dir()?;
+    // Une configuration existante garde son numéro (clé de l'appareil).
+    let existing = config::load(&dir)?;
+    let cfg = Config {
+        device_key: existing.device_key,
+        unattended: true,
+        auto_connect: true,
+        close_to_tray: false,
+        download_dir: dir.join("Fichiers reçus").to_string_lossy().into_owned(),
+        ..setup
+    };
+    config::save(&dir, &cfg)?;
+    let exe = synkeus_system::current_exe()?;
+    machine::install(&exe)
+}
+
+/// Désinstallation (droits d'administration). Le numéro du service tient à
+/// sa clé d'appareil : seule elle est gardée, pour qu'une réinstallation
+/// (mise à jour de Synkeus, par exemple) retrouve le même numéro et que les
+/// carnets d'adresses qui l'ont enregistré restent valables.
+fn uninstall() -> Result<()> {
+    let key = config::saved_device_key(&machine::config_dir());
+    machine::uninstall()?;
+    if let Some(key) = key {
+        config::keep_only_device_key(&machine::prepare_config_dir()?, key)?;
+    }
+    Ok(())
+}
+
+/// Agent sans fenêtre : hôte en accès sans surveillance uniquement.
+fn run_agent(dir: &Path) -> Result<()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let core = Core::start(dir.to_path_buf(), move |e| drop(tx.send(e)), |_| {})?;
+    let mut status = AgentStatus {
+        status: "connecting".into(),
+        ..Default::default()
+    };
+    machine::write_status(dir, &status);
+    core.connect_server();
+    for event in rx {
+        match event {
+            Event::Registered { id } => {
+                tracing::info!("service système : numéro {id}");
+                status.id = Some(id);
+            }
+            Event::ServerStatus { status: s, message, .. } => {
+                status.status = serde_json::to_value(s)
+                    .ok()
+                    .and_then(|v| v.as_str().map(String::from))
+                    .unwrap_or_default();
+                status.message = message;
+                if status.status != "connected" {
+                    status.session = None;
+                }
+            }
+            // Personne ne peut accepter une demande devant l'agent.
+            Event::IncomingRequest {
+                request_id,
+                from_id,
+                from_name,
+                ..
+            } => {
+                tracing::info!("demande de {from_id} « {from_name} » sans mot de passe : refusée");
+                core.refuse(request_id, synkeus_proto::RefuseReason::PasswordRequired);
+                continue;
+            }
+            Event::SessionStarted { peer_id, peer_name, .. } => {
+                tracing::info!("session avec {peer_id} « {peer_name} »");
+                status.session = Some(peer_id);
+            }
+            Event::SessionEnded { .. } => status.session = None,
+            Event::CertificateUntrusted { .. } => {
+                status.status = "error".into();
+                status.message =
+                    Some("Certificat du serveur changé : réinstallez le service système depuis l'application.".into());
+            }
+            _ => continue,
+        }
+        machine::write_status(dir, &status);
+    }
+    Ok(())
+}

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SynKeus — tableau de bord</title>
+  <link rel="icon" href="logo.png">
+  <link rel="stylesheet" href="tableau.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><img src="logo.png" alt="" width="32" height="32"><span>Syn<span class="brand-k">K</span>eus</span><small id="version" class="muted"></small></div>
+    <div id="live" class="pill" hidden><span class="dot"></span><span id="live-text">En direct</span></div>
+    <button id="logout" class="btn btn-ghost btn-small" type="button" hidden>Se déconnecter</button>
+  </header>
+
+  <main>
+    <section id="login" class="card login" hidden>
+      <h1>Administration du serveur</h1>
+      <p class="muted">Appareils connectés, sessions en direct et mots de passe des clients.</p>
+      <form id="login-form">
+        <label>Mot de passe d'administration
+          <input id="password" type="password" autocomplete="current-password" required autofocus>
+        </label>
+        <button class="btn btn-primary" type="submit">Se connecter</button>
+        <p id="login-error" class="error" hidden></p>
+      </form>
+    </section>
+
+    <section id="disabled" class="card login" hidden>
+      <h1>Tableau de bord désactivé</h1>
+      <p class="muted">Définissez <code>admin_password</code> dans la configuration du serveur pour activer le tableau de bord. Les mots de passe des clients n'y donnent pas accès.</p>
+    </section>
+
+    <div id="board" hidden>
+      <div class="board-actions">
+        <a class="btn btn-primary" href="controle.html" target="_blank" rel="noopener">Prendre la main depuis ce navigateur…</a>
+      </div>
+      <div class="stats">
+        <div class="stat"><span id="n-online" class="num">0</span><span>en ligne</span></div>
+        <div class="stat"><span id="n-sessions" class="num">0</span><span>session(s)</span></div>
+        <div class="stat"><span id="n-requests" class="num">0</span><span>demande(s)</span></div>
+        <div class="stat"><span id="n-known" class="num">0</span><span>appareil(s) connu(s)</span></div>
+      </div>
+
+      <section class="card">
+        <h2>Sessions en cours</h2>
+        <ul id="sessions" class="links"></ul>
+        <p id="no-sessions" class="muted">Aucune prise en main en cours.</p>
+      </section>
+
+      <section id="requests-card" class="card" hidden>
+        <h2>Demandes en attente</h2>
+        <ul id="requests" class="links"></ul>
+      </section>
+
+      <section class="card">
+        <h2>Appareils en ligne</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Appareil</th><th>Activité</th><th>Mot de passe</th><th>Version</th><th>Adresse</th><th>Connecté depuis</th><th></th></tr></thead>
+            <tbody id="devices"></tbody>
+          </table>
+        </div>
+        <p id="no-devices" class="muted" hidden>Aucun appareil connecté.</p>
+      </section>
+
+      <section class="card">
+        <h2>Mots de passe des clients</h2>
+        <p class="muted">Un mot de passe par client ou par groupe de clients : il se saisit dans l'application, avec l'adresse du serveur. Le supprimer déconnecte les appareils qui l'utilisent.</p>
+        <p id="open-warning" class="warning" hidden>Serveur ouvert : sans mot de passe, n'importe qui peut s'y connecter. Créez-en un pour le protéger.</p>
+        <ul id="passwords" class="links passwords"></ul>
+        <form id="pw-form" class="pw-form">
+          <label><span>Nom <small class="muted">(client ou groupe)</small></span>
+            <input id="pw-name" maxlength="64" placeholder="Famille Martin" autocomplete="off" required>
+          </label>
+          <label><span>Mot de passe <small class="muted">(vide : généré)</small></span>
+            <input id="pw-value" maxlength="128" autocomplete="new-password" spellcheck="false" placeholder="8 caractères minimum">
+          </label>
+          <button class="btn btn-primary" type="submit">Créer</button>
+        </form>
+        <p id="pw-error" class="error" hidden></p>
+        <div id="pw-created" class="created" hidden>
+          <p>Mot de passe <strong id="pw-created-name"></strong> créé. Notez-le : il ne sera plus affiché.</p>
+          <div class="created-row">
+            <code id="pw-created-value"></code>
+            <button id="pw-copy" class="btn btn-ghost btn-small" type="button">Copier</button>
+            <button id="pw-hide" class="btn btn-ghost btn-small" type="button">Masquer</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer muted">SynKeus · logiciel libre</footer>
+  <script src="tableau.js"></script>
+</body>
+</html>

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SynKeus</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Bandeau affiché sur l'hôte pendant qu'on le contrôle -->
+  <div id="host-banner" class="host-banner" hidden>
+    <span class="dot live"></span>
+    <span>Votre écran est partagé avec <span id="host-peer" class="host-peers"></span>, <span id="host-verb">qui contrôle</span> la souris et le clavier.</span>
+    <span id="host-sas-badge" class="sas-badge" title="Session chiffrée de bout en bout. Ce code de sécurité doit être le même chez l'autre personne.">🔒 <span id="host-sas"></span></span>
+    <button id="host-end" class="btn btn-danger btn-small">Mettre fin</button>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <img src="logo.png" alt="" width="32" height="32">
+      <span>Syn<span class="brand-k">K</span>eus</span>
+    </div>
+    <div id="status-pill" class="pill pill-off"><span class="dot"></span><span id="status-text">Déconnecté</span></div>
+  </header>
+
+  <main id="home" class="home">
+    <div id="host-slot" class="host-slot" hidden></div>
+
+    <!-- ============================================================ Accueil -->
+    <section id="view-home" class="view" aria-label="Accueil">
+      <!-- Le formulaire du serveur vient ici tant que le serveur n'est pas
+           connecté, et dans les réglages une fois la connexion établie. -->
+      <div id="server-slot-home"></div>
+
+      <div class="doors">
+        <section class="door door-help" aria-labelledby="door-help-title">
+          <div class="door-head">
+            <span class="door-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            </span>
+            <h2 id="door-help-title">Être aidé</h2>
+            <button id="my-id-intro" class="info" type="button" data-tip="Donnez ce numéro à la personne qui vous aide." aria-label="Donnez ce numéro à la personne qui vous aide.">i</button>
+          </div>
+          <div class="door-fill"></div>
+          <output id="my-id" class="my-id">— — —</output>
+          <div class="door-actions">
+            <button id="copy-id" class="btn btn-soft" type="button" disabled>Copier le numéro</button>
+          </div>
+          <p class="access-line"><span id="access-note" class="access-note" tabindex="0" data-tip="Rien ne se passe sans votre accord : chaque demande s'affiche ici.">Acceptation manuelle</span></p>
+          <div id="service-id-block" class="service-id" hidden>
+            <div class="service-id-line">
+              <span class="service-label">Service</span>
+              <output id="service-id">— — —</output>
+              <button id="copy-service-id" class="btn btn-ghost btn-small" type="button" aria-label="Copier le numéro du service" disabled>Copier</button>
+              <button class="info" type="button" data-tip="Numéro du service système : accès sans surveillance avec le mot de passe d'accès, même avant l'ouverture d'une session." aria-label="Numéro du service système : accès sans surveillance avec le mot de passe d'accès, même avant l'ouverture d'une session.">i</button>
+            </div>
+            <p id="service-id-state" class="door-text" hidden></p>
+          </div>
+        </section>
+
+        <section id="door-go" class="door door-go" aria-labelledby="door-go-title">
+          <div class="door-head">
+            <span class="door-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7 17 2.5-7.5L21 11z"/></svg>
+            </span>
+            <h2 id="door-go-title">Aider quelqu'un</h2>
+            <button id="door-go-text" class="info" type="button" data-tip="Saisissez le numéro qu'on vous a donné." aria-label="Saisissez le numéro qu'on vous a donné.">i</button>
+          </div>
+          <div class="door-fill"></div>
+          <form id="remote-form" class="remote-form">
+            <input id="remote-id" class="input-id" inputmode="numeric" autocomplete="off" placeholder="123 456 789" aria-label="Numéro de l'ordinateur" required>
+            <details class="remote-pw">
+              <summary data-tip="Seulement pour l'accès sans surveillance : le mot de passe défini sur l'autre ordinateur.">Mot de passe d'accès</summary>
+              <input id="remote-pw" type="password" autocomplete="off" aria-label="Mot de passe d'accès">
+            </details>
+            <button id="remote-connect" class="btn btn-go" type="submit">Se connecter</button>
+          </form>
+          <div id="pending" class="pending" hidden>
+            <div class="spinner"></div>
+            <div>
+              <strong>En attente de <span id="pending-id"></span>…</strong>
+              <p>La personne doit accepter votre demande.</p>
+              <p id="pending-sas-row" class="sas-row" hidden>Code de sécurité <strong id="pending-sas" class="sas"></strong><br>Elle doit voir le même code.</p>
+            </div>
+            <button id="pending-cancel" class="btn btn-ink btn-small" type="button">Annuler</button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ============================================================ Ordinateurs -->
+    <section id="view-book" class="view" aria-label="Ordinateurs" hidden>
+      <section class="card card-book">
+        <header class="book-head">
+          <h2>Ordinateurs</h2>
+          <input id="book-search" type="search" placeholder="Rechercher…" aria-label="Rechercher un ordinateur" autocomplete="off">
+          <button id="book-add" class="btn btn-ghost btn-small" type="button">Ajouter un ordinateur</button>
+          <button id="book-add-group" class="btn btn-ghost btn-small" type="button">Nouveau groupe</button>
+        </header>
+        <form id="book-add-form" class="book-add" hidden>
+          <input id="book-add-id" class="input-id-small" inputmode="numeric" placeholder="Numéro" aria-label="Numéro de l'ordinateur" required>
+          <input id="book-add-alias" maxlength="64" placeholder="Nom (facultatif)" aria-label="Nom de l'ordinateur">
+          <button class="btn btn-primary btn-small" type="submit">Ajouter</button>
+          <button id="book-add-cancel" class="btn btn-ghost btn-small" type="button">Annuler</button>
+        </form>
+        <p id="book-empty" class="muted empty-line">Aucun ordinateur pour l'instant. <button class="info" type="button" data-tip="Les ordinateurs dont vous prenez la main s'ajoutent ici. Donnez-leur un nom, rangez-les en groupes, et glissez-les pour les réordonner." aria-label="Les ordinateurs dont vous prenez la main s'ajoutent ici. Donnez-leur un nom, rangez-les en groupes, et glissez-les pour les réordonner.">i</button></p>
+        <div id="book" class="book"></div>
+      </section>
+    </section>
+
+    <!-- ============================================================ Réglages -->
+    <section id="view-settings" class="view view-settings" aria-label="Réglages" hidden>
+      <section class="card">
+        <h2>Cet appareil</h2>
+        <form id="name-form" class="fields">
+          <label for="device-name" class="label-tip">Nom de cet appareil <button class="info" type="button" data-tip="Montré à la personne qui se connecte." aria-label="Montré à la personne qui se connecte.">i</button></label>
+          <input id="device-name" maxlength="64" autocomplete="off" spellcheck="false">
+        </form>
+
+        <h3>Accès à cet appareil</h3>
+        <div class="choices" role="radiogroup">
+          <label class="choice">
+            <input type="radio" name="access" value="standard" checked>
+            <span>
+              <strong>Standard <button class="info" type="button" data-tip="Chaque demande doit être acceptée sur cet appareil." aria-label="Chaque demande doit être acceptée sur cet appareil.">i</button></strong>
+            </span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="access" value="unattended">
+            <span>
+              <strong>Sans surveillance <button class="info" type="button" data-tip="Acceptée automatiquement si le bon mot de passe est fourni." aria-label="Acceptée automatiquement si le bon mot de passe est fourni.">i</button></strong>
+            </span>
+          </label>
+        </div>
+        <div id="unattended-fields" class="fields" hidden>
+          <label><span>Mot de passe d'accès <span id="pw-state" class="badge" hidden>défini</span></span>
+            <input id="unattended-pw" type="password" autocomplete="new-password" placeholder="8 caractères minimum">
+          </label>
+          <label>Confirmation
+            <input id="unattended-pw2" type="password" autocomplete="new-password">
+          </label>
+        </div>
+        <div class="row">
+          <button id="save-access" class="btn btn-secondary">Enregistrer le mode d'accès</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Serveur</h2>
+        <div id="server-slot-settings"></div>
+        <p id="server-at-home" class="muted">Non connecté : à régler sur l'accueil.</p>
+        <div class="prefs">
+          <label class="check"><input id="close-to-tray" type="checkbox"> Rester actif après la fermeture <button class="info" type="button" data-tip="La fenêtre se ferme, SynKeus reste dans la zone de notification." aria-label="La fenêtre se ferme, SynKeus reste dans la zone de notification.">i</button></label>
+        </div>
+      </section>
+
+      <section class="card card-service">
+        <h2>Service</h2>
+        <div class="service-row">
+          <div>
+            <strong>Service de session</strong> <button class="info" type="button" data-tip="SynKeus démarre, caché dans la zone de notification, à chaque ouverture de votre session." aria-label="SynKeus démarre, caché dans la zone de notification, à chaque ouverture de votre session.">i</button>
+          </div>
+          <button id="session-service" class="btn btn-secondary" type="button">Installer</button>
+        </div>
+        <div id="system-service-row" class="service-row">
+          <div>
+            <strong>Service système</strong> <button class="info" type="button" data-tip="Droits d'administrateur. Accès sans surveillance permanent, même avant l'ouverture d'une session. Le service a son propre numéro et n'accepte que le mot de passe d'accès sans surveillance de cet appareil." aria-label="Droits d'administrateur. Accès sans surveillance permanent, même avant l'ouverture d'une session. Le service a son propre numéro et n'accepte que le mot de passe d'accès sans surveillance de cet appareil.">i</button>
+            <p id="system-service-info" class="service-info" hidden></p>
+          </div>
+          <button id="system-service" class="btn btn-secondary" type="button">Installer</button>
+        </div>
+      </section>
+
+      <p class="about muted">SynKeus <span id="version"></span> · logiciel libre</p>
+    </section>
+
+    <!-- Formulaire du serveur, placé par app.js dans l'accueil ou les réglages. -->
+    <form id="server-form" class="server-box">
+      <div class="server-head">
+        <span class="server-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+        </span>
+        <div>
+          <strong id="server-title">Connectez SynKeus à votre serveur</strong>
+          <button id="server-tip" class="info" type="button" data-tip="Le serveur met les ordinateurs en relation. Votre numéro apparaîtra ensuite." aria-label="Le serveur met les ordinateurs en relation. Votre numéro apparaîtra ensuite.">i</button>
+          <p id="server-message" class="server-message" hidden></p>
+        </div>
+      </div>
+      <div class="server-fields">
+        <label class="server-address">Adresse du serveur
+          <input id="server-address" autocomplete="off" spellcheck="false" placeholder="synkeus.exemple.org" required>
+        </label>
+        <label class="server-password">Mot de passe du serveur
+          <input id="server-password" type="password" autocomplete="off" placeholder="Facultatif">
+        </label>
+        <button id="server-connect" class="btn btn-primary" type="submit">Se connecter</button>
+        <button id="server-disconnect" class="btn btn-secondary" type="button" hidden>Se déconnecter</button>
+      </div>
+      <label class="check server-auto"><input id="auto-connect" type="checkbox"> Connexion automatique au démarrage</label>
+    </form>
+  </main>
+
+  <nav class="tabbar" aria-label="Sections">
+    <button class="tab" type="button" data-view="home" aria-current="page">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Accueil</button>
+    <button class="tab" type="button" data-view="book">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Ordinateurs</button>
+    <button class="tab" type="button" data-view="settings">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>Réglages</button>
+  </nav>
+
+  <!-- Vue de contrôle à distance -->
+  <div id="viewer" class="viewer" hidden>
+    <div class="viewer-bar">
+      <span class="dot live"></span>
+      <span>Contrôle de <strong id="viewer-peer"></strong></span>
+      <span id="viewer-info" class="muted"></span>
+      <span class="sas-badge" title="Session chiffrée de bout en bout. Ce code de sécurité doit être le même chez l'autre personne.">🔒 <span id="viewer-sas"></span></span>
+      <span class="spacer"></span>
+      <span class="zoom-group" role="group" aria-label="Zoom">
+        <button id="zoom-out" class="btn btn-ghost btn-small" type="button" title="Dézoomer" aria-label="Dézoomer">−</button>
+        <button id="zoom-fit" class="btn btn-ghost btn-small zoom-fit" type="button" title="Revenir à l'écran ajusté">Ajusté</button>
+        <button id="zoom-in" class="btn btn-ghost btn-small" type="button" title="Zoomer" aria-label="Zoomer">+</button>
+      </span>
+      <button id="viewer-panel-toggle" class="btn btn-ghost btn-small">Discussion et fichiers <span id="unread" class="unread" hidden></span></button>
+      <button id="viewer-fullscreen" class="btn btn-ghost btn-small">Plein écran</button>
+      <button id="viewer-end" class="btn btn-danger btn-small">Terminer</button>
+    </div>
+    <div class="viewer-body">
+      <div id="viewer-stage" class="viewer-stage" tabindex="0">
+        <canvas id="screen"></canvas>
+        <canvas id="remote-cursor" class="remote-cursor" hidden></canvas>
+        <p id="viewer-wait" class="viewer-wait">Réception de l'écran…</p>
+      </div>
+      <div id="viewer-slot" class="viewer-slot" hidden></div>
+    </div>
+  </div>
+
+  <!-- Panneau de session : discussion, fichiers, presse-papier. Il est placé
+       dans la vue de contrôle (contrôleur) ou en haut de l'accueil (hôte). -->
+  <section id="session-panel" class="session-panel">
+    <header class="sp-head">
+      <h2>Session avec <span id="sp-peer"></span></h2>
+      <label class="check"><input id="share-clipboard" type="checkbox"> Presse-papier partagé</label>
+    </header>
+    <div class="sp-body">
+      <div class="sp-chat">
+        <h3>Discussion</h3>
+        <ol id="chat-log" class="chat-log" aria-live="polite"></ol>
+        <form id="chat-form" class="chat-form">
+          <input id="chat-input" autocomplete="off" maxlength="4000" placeholder="Votre message…" aria-label="Message">
+          <button class="btn btn-primary btn-small" type="submit">Envoyer</button>
+        </form>
+      </div>
+      <div class="sp-files">
+        <h3>Fichiers</h3>
+        <div id="dropzone" class="dropzone">
+          Déposez des fichiers dans la fenêtre<br>ou <button id="pick-files" class="btn btn-secondary btn-small" type="button">Choisir des fichiers…</button>
+        </div>
+        <ul id="transfers" class="transfers"></ul>
+        <button id="open-downloads" class="btn btn-ghost btn-small" type="button">Ouvrir le dossier des fichiers reçus</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Demande entrante -->
+  <dialog id="incoming-dialog" class="dialog">
+    <h2>Demande de prise en main</h2>
+    <p><strong id="incoming-id" class="big-id"></strong> souhaite prendre le contrôle de cet ordinateur.</p>
+    <p id="incoming-name-note" class="muted" hidden>Le nom est celui que l'appareil se donne : seul le code de sécurité garantit à qui vous parlez.</p>
+    <p class="muted">N'acceptez que si vous connaissez cette personne. Elle verra votre écran et pourra utiliser la souris et le clavier.</p>
+    <p class="sas-row">Code de sécurité <strong id="incoming-sas" class="sas"></strong><br><span class="muted">Vérifiez avec la personne qu'elle voit le même code : sinon, refusez.</span></p>
+    <div class="row row-end">
+      <span id="incoming-countdown" class="muted"></span>
+      <button id="incoming-refuse" class="btn btn-secondary">Refuser</button>
+      <button id="incoming-accept" class="btn btn-primary">Accepter</button>
+    </div>
+  </dialog>
+
+  <!-- Certificat non reconnu -->
+  <dialog id="cert-dialog" class="dialog">
+    <h2>Certificat du serveur non reconnu</h2>
+    <p id="cert-changed" class="alert" hidden>
+      L'empreinte de ce serveur a changé depuis la dernière connexion. Si vous n'avez pas renouvelé son certificat,
+      la connexion est peut-être interceptée : ne continuez pas.
+    </p>
+    <p>Le serveur <strong id="cert-server"></strong> utilise un certificat qui n'est pas signé par une autorité reconnue
+      (par exemple un certificat auto-signé).</p>
+    <p>Comparez cette empreinte avec celle affichée au démarrage du serveur :</p>
+    <code id="cert-fp" class="fingerprint"></code>
+    <div class="row row-end">
+      <button id="cert-cancel" class="btn btn-secondary">Annuler</button>
+      <button id="cert-trust" class="btn btn-primary">Les empreintes sont identiques : faire confiance</button>
+    </div>
+  </dialog>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+
+  <script src="h264.js"></script>
+  <script src="zoom.js"></script>
+  <script src="pointeurs.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

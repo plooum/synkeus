@@ -1,0 +1,141 @@
+# Un groupe de la release (voir release.yml) : construit ses cibles, les dépose
+# dans le brouillon, puis publie sans attendre les autres groupes.
+name: Groupe de release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      matrix:
+        required: true
+        type: string
+      timeout:
+        type: number
+        default: 360
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  GH_TOKEN: ${{ github.token }}
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    timeout-minutes: ${{ inputs.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !matrix.static }}
+        with:
+          targets: ${{ matrix.target }}
+      - name: Dépendances système (Linux)
+        if: ${{ runner.os == 'Linux' && matrix.client }}
+        run: .github/scripts/linux-deps.sh
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !matrix.static }}
+        with:
+          key: ${{ matrix.target }}
+      - name: Installateurs du client
+        if: ${{ matrix.client }}
+        working-directory: crates/client
+        run: npx --yes @tauri-apps/cli@2 build --ci --target ${{ matrix.target }}
+      - name: Serveur relais
+        if: ${{ matrix.server && !matrix.static }}
+        run: cargo build --release --locked -p synkeus-server --target ${{ matrix.target }}
+      # Binaire statique (musl), indépendant de la glibc : pour les
+      # distributions anciennes (Debian 9…). Compilé sous Alpine, où musl est
+      # la bibliothèque C native.
+      - name: Serveur relais statique
+        if: ${{ matrix.static }}
+        run: |
+          docker run --rm -v "$PWD":/src -w /src -e CARGO_TARGET_DIR=/src/target/${{ matrix.target }} rust:1-alpine \
+            sh -c 'apk add --no-cache musl-dev perl make cmake > /dev/null && cargo build --release --locked -p synkeus-server'
+          sudo chown -R "$(id -u):$(id -g)" target
+          info=$(file "target/${{ matrix.target }}/release/synkeus-server")
+          echo "$info"
+          grep -qE 'static(ally|-pie) linked' <<< "$info" || { echo "::error::le binaire n'est pas statique"; exit 1; }
+      - name: Dépôt dans la release
+        run: |
+          version="${TAG#v}"
+          out="target/${{ matrix.target }}/release"
+          mkdir dist
+          if [ -d "$out/bundle" ]; then
+            find "$out/bundle" -maxdepth 2 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \
+              -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' \) -exec cp {} dist/ \;
+          fi
+          if [ "${{ matrix.server }}" = true ]; then
+            name="synkeus-server-$version-${{ matrix.target }}"
+            mkdir "$name"
+            cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$name"/
+            if [ "$RUNNER_OS" = Windows ]; then
+              cp "$out/synkeus-server.exe" "$name"/
+              7z a "dist/$name.zip" "$name" > /dev/null
+            else
+              cp "$out/synkeus-server" "$name"/
+              tar czf "dist/$name.tar.gz" "$name"
+            fi
+          fi
+          ls -l dist
+          gh release upload "$TAG" dist/* --clobber
+
+  # Le premier groupe réussi publie le brouillon ; chaque groupe met ensuite à
+  # jour les sommes SHA-256. Un groupe en échec ne publie rien, mais recalcule
+  # les sommes d'une release déjà publiée (il a pu y déposer une partie de ses
+  # fichiers).
+  publish:
+    name: Publication
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      BUILD: ${{ needs.build.result }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Sommes SHA-256 et publication
+        run: |
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          if [ "$draft" = true ] && [ "$BUILD" != success ]; then
+            echo "::notice::Groupe en échec : la release reste en brouillon."
+            exit 0
+          fi
+          assets() {
+            gh release view "$TAG" --json assets \
+              --jq '[.assets[] | select(.name != "SHA256SUMS.txt") | "\(.name) \(.id)"] | sort | .[]'
+          }
+          # Les groupes peuvent publier en même temps : on recommence tant que
+          # la liste des fichiers a changé pendant le calcul, ou que le dépôt
+          # des sommes a échoué.
+          for attempt in 1 2 3 4 5 6; do
+            before=$(assets)
+            rm -rf dist && mkdir dist
+            if (cd dist \
+                && gh release download "$TAG" \
+                && rm -f SHA256SUMS.txt \
+                && sha256sum -- * > SHA256SUMS.txt \
+                && gh release upload "$TAG" SHA256SUMS.txt --clobber) \
+              && [ "$(assets)" = "$before" ]; then
+              cat dist/SHA256SUMS.txt
+              if [ "$draft" = true ]; then
+                gh release edit "$TAG" --draft=false --latest
+              fi
+              exit 0
+            fi
+            sleep $((attempt * 10))
+          done
+          echo "::error::sommes SHA-256 non mises à jour"
+          exit 1

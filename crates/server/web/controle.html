@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SynKeus — prendre la main</title>
+  <link rel="icon" href="logo.png">
+  <link rel="stylesheet" href="tableau.css">
+</head>
+<body class="controle">
+  <header id="topbar" class="topbar">
+    <a class="brand" href="./"><img src="logo.png" alt="" width="32" height="32"><span>Syn<span class="brand-k">K</span>eus</span></a>
+    <span id="viewer-title" class="viewer-title" hidden></span>
+    <span id="viewer-info" class="muted viewer-info"></span>
+    <div id="viewer-actions" class="viewer-actions" hidden>
+<span class="zoom-group" role="group" aria-label="Zoom">
+        <button id="zoom-out" class="btn btn-ghost btn-small" type="button" title="Dézoomer" aria-label="Dézoomer">−</button>
+        <button id="zoom-fit" class="btn btn-ghost btn-small zoom-fit" type="button" title="Revenir à l'écran ajusté">Ajusté</button>
+        <button id="zoom-in" class="btn btn-ghost btn-small" type="button" title="Zoomer" aria-label="Zoomer">+</button>
+      </span>
+      <button id="cad" class="btn btn-ghost btn-small" type="button" title="Envoyer Ctrl+Alt+Suppr">Ctrl+Alt+Suppr</button>
+      <button id="fullscreen" class="btn btn-ghost btn-small" type="button">Plein écran</button>
+      <button id="end" class="btn btn-danger btn-small" type="button">Terminer</button>
+    </div>
+  </header>
+
+  <main id="setup-main">
+    <section id="need-login" class="card login" hidden>
+      <h1>Connexion requise</h1>
+      <p class="muted">Connectez-vous d'abord au tableau de bord du serveur avec le mot de passe d'administration.</p>
+      <a class="btn btn-primary" href="./">Aller au tableau de bord</a>
+    </section>
+
+    <section id="setup" class="card login" hidden>
+      <h1>Prendre la main</h1>
+      <p class="muted">Depuis ce navigateur, sans rien installer. La session est chiffrée de bout en bout, comme avec l'application.</p>
+      <form id="setup-form">
+        <label>Numéro de l'ordinateur distant
+          <input id="target" inputmode="numeric" autocomplete="off" placeholder="123 456 789" required>
+        </label>
+        <label><span>Mot de passe d'accès sans surveillance <small class="muted">(facultatif)</small></span>
+          <input id="access-password" type="password" autocomplete="off">
+        </label>
+        <label><span>Votre nom <small class="muted">(montré à la personne)</small></span>
+          <input id="my-name" maxlength="64" autocomplete="off">
+        </label>
+        <button id="go" class="btn btn-primary" type="submit">Prendre la main</button>
+      </form>
+    </section>
+
+    <section id="progress" class="card login" hidden>
+      <h1 id="progress-title">Connexion…</h1>
+      <p id="progress-text" class="muted"></p>
+      <div id="sas-box" class="sas-box" hidden>
+        <span>Code de sécurité</span>
+        <strong id="sas"></strong>
+        <small class="muted">La personne voit le même code : vérifiez-le avec elle avant qu'elle accepte.</small>
+      </div>
+      <div class="row-actions">
+        <button id="cancel" class="btn btn-ghost" type="button">Annuler</button>
+      </div>
+    </section>
+
+    <section id="message" class="card login" hidden>
+      <h1 id="message-title"></h1>
+      <p id="message-text" class="muted"></p>
+      <div class="row-actions">
+        <button id="again" class="btn btn-primary" type="button">Nouvelle prise en main</button>
+        <a class="btn btn-ghost" href="./">Tableau de bord</a>
+      </div>
+    </section>
+  </main>
+
+  <div id="stage" class="stage" tabindex="0" hidden>
+    <canvas id="screen"></canvas>
+    <canvas id="remote-cursor" class="remote-cursor" hidden></canvas>
+    <p id="stage-wait" class="stage-wait">En attente de l'image…</p>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="h264.js"></script>
+  <script src="zoom.js"></script>
+  <script src="pointeurs.js"></script>
+  <script type="module" src="controle.js"></script>
+</body>
+</html>

@@ -1,0 +1,127 @@
+# Publication d'une version : poussez une étiquette vX.Y.Z (identique à la
+# version de Cargo.toml, avec une entrée dans CHANGELOG.md). Le workflow crée
+# un brouillon de release, y dépose les installateurs du client et le serveur
+# relais pour chaque système, ajoute les sommes SHA-256 puis publie.
+#
+# Les cibles sont réparties en quatre groupes indépendants (clients Linux,
+# client Windows, serveurs Linux, macOS), construits par release-groupe.yml. La
+# release est publiée dès qu'un groupe a réussi ; les fichiers des autres s'y
+# ajoutent ensuite, sans bloquer.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  # Relance partielle, par exemple après l'échec d'un seul système ; ou
+  # publication sans pousser d'étiquette (elle est alors créée sur la branche).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Étiquette de la version (vX.Y.Z)
+        required: true
+      targets:
+        description: Cibles à reconstruire, séparées par des virgules (vide = toutes)
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  GH_TOKEN: ${{ github.token }}
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  draft:
+    name: Brouillon de la release
+    runs-on: ubuntu-latest
+    outputs:
+      linux: ${{ steps.matrix.outputs.linux }}
+      windows: ${{ steps.matrix.outputs.windows }}
+      servers: ${{ steps.matrix.outputs.servers }}
+      macos: ${{ steps.matrix.outputs.macos }}
+    steps:
+      # Lancement manuel pour une étiquette qui n'existe pas encore : elle est
+      # posée ici sur le commit choisi au lancement (la branche, par défaut main).
+      - name: Étiquette
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          fi
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: Cibles
+        id: matrix
+        env:
+          ONLY: ${{ inputs.targets }}
+        run: |
+          all='[
+            {"group": "linux", "name": "Client Linux x86_64", "os": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu", "client": true},
+            {"group": "linux", "name": "Client Linux ARM64", "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu", "client": true},
+            {"group": "windows", "name": "Windows x86_64", "os": "windows-latest", "target": "x86_64-pc-windows-msvc", "client": true, "server": true},
+            {"group": "servers", "name": "Serveur Linux x86_64", "os": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu", "server": true},
+            {"group": "servers", "name": "Serveur Linux ARM64", "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu", "server": true},
+            {"group": "servers", "name": "Serveur Linux x86_64 statique", "os": "ubuntu-24.04", "target": "x86_64-unknown-linux-musl", "server": true, "static": true},
+            {"group": "servers", "name": "Serveur Linux ARM64 statique", "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-musl", "server": true, "static": true},
+            {"group": "macos", "name": "macOS Apple Silicon", "os": "macos-latest", "target": "aarch64-apple-darwin", "client": true, "server": true},
+            {"group": "macos", "name": "macOS Intel", "os": "macos-latest", "target": "x86_64-apple-darwin", "client": true, "server": true}
+          ]'
+          for group in linux windows servers macos; do
+            matrix=$(jq -c --arg group "$group" --arg only "$ONLY" \
+              'map(select(.group == $group and ($only == "" or (.target as $t | $only | split(",") | index([$t]) != null))))' <<< "$all")
+            echo "$group=$matrix" >> "$GITHUB_OUTPUT"
+            echo "$group : $matrix"
+          done
+      - name: Vérifier la version et créer le brouillon
+        run: |
+          version="${TAG#v}"
+          grep -qx "version = \"$version\"" Cargo.toml \
+            || { echo "::error::Cargo.toml n'est pas en version $version"; exit 1; }
+          awk -v v="$version" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "::error::Aucune entrée $version dans CHANGELOG.md"; exit 1; }
+          cat .github/release-footer.md >> notes.md
+          # Une release existante (relance partielle) garde ses notes.
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --title "SynKeus $version" --notes-file notes.md
+          fi
+
+  linux:
+    name: Clients Linux
+    needs: draft
+    if: needs.draft.outputs.linux != '[]'
+    uses: ./.github/workflows/release-groupe.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      matrix: ${{ needs.draft.outputs.linux }}
+
+  windows:
+    name: Windows
+    needs: draft
+    if: needs.draft.outputs.windows != '[]'
+    uses: ./.github/workflows/release-groupe.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      matrix: ${{ needs.draft.outputs.windows }}
+
+  servers:
+    name: Serveurs Linux
+    needs: draft
+    if: needs.draft.outputs.servers != '[]'
+    uses: ./.github/workflows/release-groupe.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      matrix: ${{ needs.draft.outputs.servers }}
+
+  macos:
+    name: macOS
+    needs: draft
+    if: needs.draft.outputs.macos != '[]'
+    uses: ./.github/workflows/release-groupe.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      matrix: ${{ needs.draft.outputs.macos }}
+      # Les machines macOS de GitHub manquent souvent.
+      timeout: 90

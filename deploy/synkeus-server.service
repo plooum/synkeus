@@ -1,0 +1,30 @@
+# Service systemd du serveur Synkeus.
+#   sudo cp synkeus-server /usr/local/bin/
+#   sudo useradd --system --home /var/lib/synkeus --shell /usr/sbin/nologin synkeus
+#   sudo mkdir -p /etc/synkeus && sudo cp synkeus-server.example.toml /etc/synkeus/synkeus-server.toml
+#   (après y avoir mis vos mots de passe, remplacez-les par leur empreinte :)
+#   sudo synkeus-server --config /etc/synkeus/synkeus-server.toml --hash-config
+#   sudo cp synkeus-server.service /etc/systemd/system/ && sudo systemctl enable --now synkeus-server
+# Avec systemd < 235 (Debian 9…), StateDirectory est ignoré : créez le dossier
+# vous-même (sudo install -d -o synkeus -g synkeus -m 700 /var/lib/synkeus).
+[Unit]
+Description=Serveur relais Synkeus
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=synkeus
+StateDirectory=synkeus
+Environment=SYNKEUS_DATA_DIR=/var/lib/synkeus
+ExecStart=/usr/local/bin/synkeus-server --config /etc/synkeus/synkeus-server.toml
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=-/var/lib/synkeus
+# Pour écouter sur le port 443 sans être root :
+# AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,38 @@
+# Clippy et tests sous macOS, à part de CI (ci.yml) : les machines macOS de
+# GitHub manquent souvent (tâches en attente puis annulées). Ce workflow
+# informe sans bloquer : son échec ne marque pas CI en échec.
+name: CI macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Clippy et tests (macOS)
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Le code propre à macOS (services, protocole) ; le cœur est testé sous Linux.
+      - name: Tests
+        run: cargo test -p synkeus-system -p synkeus-proto --locked

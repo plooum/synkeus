@@ -1,0 +1,20 @@
+[package]
+name = "synkeus-e2e"
+description = "Chiffrement de bout en bout de Synkeus (négociation et sessions), aussi compilé en WebAssembly"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+synkeus-proto.workspace = true
+anyhow.workspace = true
+sha2.workspace = true
+rand.workspace = true
+argon2 = "0.5"
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+spake2 = "0.4"
+x25519-dalek = { version = "2", features = ["static_secrets"] }

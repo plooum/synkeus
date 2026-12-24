@@ -1,0 +1,40 @@
+[package]
+name = "synkeus-core"
+description = "Cœur du client Synkeus : connexion au serveur, capture d'écran et contrôle à distance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+synkeus-proto = { workspace = true, features = ["password"] }
+synkeus-e2e.workspace = true
+synkeus-system.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rand.workspace = true
+tracing.workspace = true
+bytes.workspace = true
+directories = "6"
+gethostname = "1"
+argon2 = "0.5"
+base64 = "0.22"
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+xcap = "0.10"
+enigo = "0.6"
+openh264 = "0.9"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[dev-dependencies]
+tracing-subscriber.workspace = true

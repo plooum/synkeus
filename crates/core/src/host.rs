@@ -1,0 +1,910 @@
+//! Côté hôte d'une session : capture de l'écran (envoyée en H.264, ou en
+//! JPEG si un contrôleur ne sait pas décoder le H.264) et injection des
+//! événements souris et clavier reçus des contrôleurs. Chaque contrôleur
+//! occupe une place (`slot`) qui fixe la couleur de son curseur.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use image::ExtendedColorType;
+use image::codecs::jpeg::JpegEncoder;
+use openh264::OpenH264API;
+use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, FrameType, Profile, RateControlMode, UsageType};
+use openh264::formats::{RgbaSliceU8, YUVBuffer};
+use synkeus_proto::{BIN_FRAME_H264, BIN_FRAME_JPEG, H264_KEYFRAME, MouseButton, PeerMsg};
+use tokio::sync::mpsc;
+
+use crate::config::VideoSettings;
+
+/// Zone de l'écran partagé dans le repère des coordonnées de la souris.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Geometry {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+/// Session hôte en cours. La capture et l'injection tournent dans deux fils
+/// d'exécution dédiés, arrêtés quand la session est abandonnée (`Drop`).
+pub struct HostSession {
+    stop: Arc<AtomicBool>,
+    video: Arc<VideoControl>,
+    input_tx: Option<std::sync::mpsc::Sender<Input>>,
+}
+
+/// Pour le fil d'injection.
+enum Input {
+    /// Événement du contrôleur `slot`.
+    Event(usize, PeerMsg),
+    /// Le contrôleur `slot` est parti : relâcher ce qu'il tenait enfoncé.
+    Leave(usize),
+    /// Nom du contrôleur `slot`, affiché sous sa flèche.
+    Name(usize, String),
+}
+
+/// Réglages vidéo modifiés pendant la session selon les contrôleurs.
+#[derive(Default)]
+struct VideoControl {
+    /// Tous les contrôleurs savent décoder le H.264.
+    h264: AtomicBool,
+    /// Un contrôleur demande une image clé (ou une image complète, en JPEG).
+    keyframe: AtomicBool,
+    /// Un contrôleur affiche le curseur de l'hôte.
+    cursor: AtomicBool,
+}
+
+impl HostSession {
+    pub fn start(frames: mpsc::Sender<Bytes>, output: mpsc::UnboundedSender<PeerMsg>, video: VideoSettings) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let control = Arc::new(VideoControl::default());
+        let geometry = Arc::new(Mutex::new(None));
+        let (input_tx, input_rx) = std::sync::mpsc::channel();
+
+        {
+            let stop = stop.clone();
+            let control = control.clone();
+            let geometry = geometry.clone();
+            let output = output.clone();
+            std::thread::Builder::new()
+                .name("synkeus-capture".into())
+                .spawn(move || capture_loop(stop, control, geometry, frames, output, video))
+                .expect("création du fil de capture");
+        }
+        {
+            let stop = stop.clone();
+            let control = control.clone();
+            let geometry = geometry.clone();
+            let output = output.clone();
+            std::thread::Builder::new()
+                .name("synkeus-cursor".into())
+                .spawn(move || cursor_loop(stop, control, geometry, output))
+                .expect("création du fil du curseur");
+        }
+        let (marker_tx, marker_rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("synkeus-marker".into())
+            .spawn(move || marker_loop(marker_rx))
+            .expect("création du fil du curseur du contrôleur");
+        std::thread::Builder::new()
+            .name("synkeus-input".into())
+            .spawn(move || input_loop(input_rx, geometry, output, marker_tx))
+            .expect("création du fil d'injection");
+
+        Self {
+            stop,
+            video: control,
+            input_tx: Some(input_tx),
+        }
+    }
+
+    /// Tous les contrôleurs savent (ou non) décoder le H.264.
+    pub fn set_h264(&self, enabled: bool) {
+        self.video.h264.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Un contrôleur au moins affiche (ou non) le curseur de l'hôte.
+    pub fn set_cursor(&self, enabled: bool) {
+        self.video.cursor.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Un contrôleur a perdu une image, ou vient d'arriver : la prochaine
+    /// sera une image clé (en JPEG : une image, même inchangée).
+    pub fn request_keyframe(&self) {
+        self.video.keyframe.store(true, Ordering::Relaxed);
+    }
+
+    /// Transmet un événement du contrôleur `slot` (souris, clavier).
+    pub fn input(&self, slot: usize, msg: PeerMsg) {
+        if let Some(tx) = &self.input_tx {
+            let _ = tx.send(Input::Event(slot, msg));
+        }
+    }
+
+    /// Nom du contrôleur `slot`, à afficher sous sa flèche : avant ses
+    /// premiers mouvements.
+    pub fn name(&self, slot: usize, name: String) {
+        if let Some(tx) = &self.input_tx {
+            let _ = tx.send(Input::Name(slot, name));
+        }
+    }
+
+    /// Le contrôleur `slot` est parti.
+    pub fn leave(&self, slot: usize) {
+        if let Some(tx) = &self.input_tx {
+            let _ = tx.send(Input::Leave(slot));
+        }
+    }
+}
+
+impl Drop for HostSession {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        // Fermer le canal termine le fil d'injection, qui relâche les touches.
+        self.input_tx.take();
+    }
+}
+
+fn host_error(output: &mpsc::UnboundedSender<PeerMsg>, message: String) {
+    tracing::warn!("{message}");
+    let _ = output.send(PeerMsg::HostError { message });
+}
+
+/// Les écrans de l'hôte, capturés ensemble : le contrôleur voit tout le
+/// bureau (rectangle qui englobe tous les écrans, vide en noir), et les
+/// coordonnées de la souris et du curseur se rapportent à ce rectangle.
+struct Screens {
+    monitors: Vec<(xcap::Monitor, Geometry)>,
+    /// Rectangle englobant, en coordonnées du bureau (celles de la souris).
+    bounds: Geometry,
+}
+
+impl Screens {
+    fn detect() -> Result<Self, String> {
+        let all = xcap::Monitor::all().map_err(|e| format!("écrans introuvables : {e}"))?;
+        let mut monitors: Vec<_> = all
+            .into_iter()
+            .filter_map(|m| {
+                let s = physical_scale(&m);
+                let g = Geometry {
+                    x: (f64::from(m.x().ok()?) * s).round() as i32,
+                    y: (f64::from(m.y().ok()?) * s).round() as i32,
+                    width: (f64::from(m.width().ok()?) * s).round() as u32,
+                    height: (f64::from(m.height().ok()?) * s).round() as u32,
+                };
+                (g.width > 0 && g.height > 0).then_some((m, g))
+            })
+            .collect();
+        if monitors.is_empty() {
+            return Err("aucun écran détecté".into());
+        }
+        // De gauche à droite, puis de haut en bas : un ordre stable.
+        monitors.sort_by_key(|(_, g)| (g.x, g.y));
+        let bounds = bounding(monitors.iter().map(|(_, g)| *g));
+        Ok(Self { monitors, bounds })
+    }
+
+    /// Une image de tout le bureau. Avec un seul écran, sa capture telle
+    /// quelle ; avec plusieurs, les captures assemblées à l'échelle du premier
+    /// (pixels réels d'un écran haute densité gardés quand tous ont la même).
+    fn capture(&self) -> Result<image::RgbaImage, String> {
+        if let [(monitor, _)] = self.monitors.as_slice() {
+            return monitor.capture_image().map_err(|e| e.to_string());
+        }
+        let mut images = Vec::with_capacity(self.monitors.len());
+        for (monitor, geo) in &self.monitors {
+            images.push((monitor.capture_image().map_err(|e| e.to_string())?, *geo));
+        }
+        Ok(assemble(&images, self.bounds))
+    }
+}
+
+/// Facteur qui ramène la place et la taille d'un écran données par xcap en
+/// pixels réels. Sous X11, xcap les divise par l'échelle de l'affichage
+/// (Xft.dpi / 96 : 2 avec une mise à l'échelle à 200 %), alors que la souris
+/// (XTest), le curseur et les flèches des contrôleurs sont en pixels réels :
+/// sans ce facteur, le pointeur allait à mi-chemin de l'endroit visé.
+/// Ailleurs, xcap donne déjà les unités de la souris (pixels sous Windows,
+/// points sous macOS).
+fn physical_scale(monitor: &xcap::Monitor) -> f64 {
+    if !cfg!(target_os = "linux") || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return 1.0;
+    }
+    monitor
+        .scale_factor()
+        .map(f64::from)
+        .ok()
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(1.0)
+}
+
+/// Rectangle qui englobe des rectangles.
+fn bounding(rects: impl Iterator<Item = Geometry>) -> Geometry {
+    let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+    for g in rects {
+        x0 = x0.min(i64::from(g.x));
+        y0 = y0.min(i64::from(g.y));
+        x1 = x1.max(i64::from(g.x) + i64::from(g.width));
+        y1 = y1.max(i64::from(g.y) + i64::from(g.height));
+    }
+    if x0 > x1 {
+        return Geometry {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+    }
+    Geometry {
+        x: x0 as i32,
+        y: y0 as i32,
+        width: (x1 - x0) as u32,
+        height: (y1 - y0) as u32,
+    }
+}
+
+/// Assemble les captures des écrans dans une image du rectangle englobant.
+/// L'échelle (pixels de l'image par unité du bureau) est celle du premier
+/// écran ; une capture d'une autre échelle est redimensionnée.
+fn assemble(images: &[(image::RgbaImage, Geometry)], bounds: Geometry) -> image::RgbaImage {
+    let scale = images
+        .first()
+        .map(|(img, g)| f64::from(img.width()) / f64::from(g.width.max(1)))
+        .unwrap_or(1.0);
+    let px = |v: f64| (v * scale).round().max(0.0) as u32;
+    let (w, h) = (px(f64::from(bounds.width)).max(1), px(f64::from(bounds.height)).max(1));
+    let mut out = image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 0, 255]));
+    for (img, g) in images {
+        let (tw, th) = (px(f64::from(g.width)).max(1), px(f64::from(g.height)).max(1));
+        let resized;
+        let tile = if img.dimensions() == (tw, th) {
+            img
+        } else {
+            resized = image::imageops::resize(img, tw, th, image::imageops::FilterType::Triangle);
+            &resized
+        };
+        let x = px(f64::from(g.x - bounds.x));
+        let y = px(f64::from(g.y - bounds.y));
+        image::imageops::replace(&mut out, tile, i64::from(x), i64::from(y));
+    }
+    out
+}
+
+/// Envoie la position et la forme du curseur quand elles changent (la
+/// capture d'écran ne contient pas le curseur).
+fn cursor_loop(
+    stop: Arc<AtomicBool>,
+    control: Arc<VideoControl>,
+    geometry: Arc<Mutex<Option<Geometry>>>,
+    output: mpsc::UnboundedSender<PeerMsg>,
+) {
+    use base64::Engine;
+    let Some(mut watcher) = synkeus_system::cursor::Watcher::new() else {
+        tracing::info!("curseur de l'hôte non transmis : non pris en charge sur ce système");
+        return;
+    };
+    let mut sent_shapes = std::collections::HashSet::new();
+    let mut last = None;
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(30));
+        if !control.cursor.load(Ordering::Relaxed) {
+            continue;
+        }
+        let Some(geo) = *geometry.lock().unwrap_or_else(|e| e.into_inner()) else {
+            continue;
+        };
+        let Some(state) = watcher.poll() else {
+            continue;
+        };
+        if geo.width == 0 || geo.height == 0 {
+            continue;
+        }
+        let x = (state.x - geo.x) as f32 / geo.width as f32;
+        let y = (state.y - geo.y) as f32 / geo.height as f32;
+        let visible = state.visible && (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y);
+        let mut shape = 0;
+        if let Some(s) = &state.shape {
+            shape = s.id;
+            if sent_shapes.insert(s.id) {
+                let _ = output.send(PeerMsg::CursorShape {
+                    id: s.id,
+                    width: s.width,
+                    height: s.height,
+                    hot_x: s.hot_x,
+                    hot_y: s.hot_y,
+                    rgba: base64::engine::general_purpose::STANDARD.encode(&s.rgba),
+                });
+            }
+        }
+        let current = (x, y, visible, shape);
+        if last != Some(current) {
+            last = Some(current);
+            let _ = output.send(PeerMsg::Cursor { x, y, visible, shape });
+        }
+    }
+}
+
+/// Intervalle entre deux vérifications des écrans branchés.
+const SCREENS_RECHECK: Duration = Duration::from_secs(3);
+
+fn capture_loop(
+    stop: Arc<AtomicBool>,
+    control: Arc<VideoControl>,
+    geometry: Arc<Mutex<Option<Geometry>>>,
+    frames: mpsc::Sender<Bytes>,
+    output: mpsc::UnboundedSender<PeerMsg>,
+    video: VideoSettings,
+) {
+    let mut screens = match Screens::detect() {
+        Ok(s) => s,
+        Err(e) => return host_error(&output, format!("capture d'écran impossible : {e}")),
+    };
+    *geometry.lock().unwrap_or_else(|e| e.into_inner()) = Some(screens.bounds);
+    let mut detected = Instant::now();
+
+    let fps = video.fps.clamp(1, 60);
+    let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
+    let quality = video.quality.clamp(10, 100);
+    let mut h264: Option<H264> = None;
+    let mut h264_broken = !video.h264;
+    let mut last_raw: Vec<u8> = Vec::new();
+    let mut last_size = (0, 0);
+    let mut last_sent = Instant::now();
+    let mut errors = 0;
+
+    while !stop.load(Ordering::Relaxed) {
+        let started = Instant::now();
+        // Windows : suivre l'écran de connexion et les invites UAC.
+        synkeus_system::follow_input_desktop();
+        let sleep = || {
+            if let Some(rest) = interval.checked_sub(started.elapsed()) {
+                std::thread::sleep(rest);
+            }
+        };
+        // File pleine : le réseau ne suit pas. On ne capture pas, pour ne
+        // jamais perdre une image H.264 (les suivantes en dépendent).
+        if frames.capacity() == 0 {
+            sleep();
+            continue;
+        }
+        let use_h264 = control.h264.load(Ordering::Relaxed) && !h264_broken;
+        // Un écran branché, débranché ou déplacé : on suit.
+        if detected.elapsed() >= SCREENS_RECHECK {
+            detected = Instant::now();
+            if let Ok(now) = Screens::detect()
+                && (now.bounds != screens.bounds || now.monitors.len() != screens.monitors.len())
+            {
+                tracing::info!("écrans de l'hôte changés : {} écran(s)", now.monitors.len());
+                *geometry.lock().unwrap_or_else(|e| e.into_inner()) = Some(now.bounds);
+                screens = now;
+            }
+        }
+        let img = match screens.capture() {
+            Ok(img) => {
+                errors = 0;
+                img
+            }
+            Err(e) => {
+                errors += 1;
+                if errors == 10 {
+                    return host_error(&output, format!("la capture d'écran échoue : {e}"));
+                }
+                sleep();
+                continue;
+            }
+        };
+        // Image inchangée : rien à envoyer, sauf une image de rappel toutes
+        // les 2 s (qui révèle au contrôleur une éventuelle image perdue) ou
+        // une image clé demandée.
+        let unchanged = img.as_raw() == &last_raw;
+        let keyframe = control.keyframe.swap(false, Ordering::Relaxed);
+        if unchanged && !keyframe && last_sent.elapsed() < Duration::from_secs(2) {
+            sleep();
+            continue;
+        }
+        let scaled = scale(&img, video.max_width, use_h264);
+        let size = scaled.dimensions();
+        if size != last_size {
+            last_size = size;
+            let _ = output.send(PeerMsg::ScreenInfo {
+                width: size.0,
+                height: size.1,
+            });
+        }
+
+        let frame = if use_h264 {
+            if h264.as_ref().is_none_or(|e| e.size != size) {
+                match H264::new(size, fps, video.bitrate_kbps) {
+                    Ok(e) => h264 = Some(e),
+                    Err(e) => {
+                        tracing::warn!("encodeur H.264 indisponible, passage au JPEG : {e}");
+                        h264_broken = true;
+                        h264 = None;
+                    }
+                }
+            }
+            match &mut h264 {
+                Some(enc) => {
+                    if keyframe {
+                        enc.force_keyframe();
+                    }
+                    match enc.encode(&scaled) {
+                        Ok(frame) => frame,
+                        Err(e) => {
+                            tracing::warn!("encodage H.264 : {e}");
+                            h264 = None;
+                            None
+                        }
+                    }
+                }
+                None => Some(jpeg(&scaled, quality)),
+            }
+        } else {
+            h264 = None;
+            Some(jpeg(&scaled, quality))
+        };
+        // La place a été vérifiée plus haut : seul ce fil remplit la file.
+        if let Some(frame) = frame
+            && frames.try_send(frame).is_ok()
+        {
+            last_sent = Instant::now();
+        }
+        last_raw = img.into_raw();
+        sleep();
+    }
+}
+
+/// Réduit l'image si elle dépasse `max_width`. Le H.264 exige des
+/// dimensions paires.
+fn scale(img: &image::RgbaImage, max_width: u32, even: bool) -> Cow<'_, image::RgbaImage> {
+    let (mut w, mut h) = img.dimensions();
+    if max_width > 0 && w > max_width {
+        h = (u64::from(h) * u64::from(max_width) / u64::from(w)).max(1) as u32;
+        w = max_width;
+    }
+    if even {
+        w = (w & !1).max(2);
+        h = (h & !1).max(2);
+    }
+    if (w, h) == img.dimensions() {
+        Cow::Borrowed(img)
+    } else if w <= img.width() && h <= img.height() && img.width() - w <= 1 && img.height() - h <= 1 {
+        // Simple ligne ou colonne en trop : on la retire.
+        Cow::Owned(image::imageops::crop_imm(img, 0, 0, w, h).to_image())
+    } else {
+        Cow::Owned(image::imageops::resize(
+            img,
+            w,
+            h,
+            image::imageops::FilterType::Triangle,
+        ))
+    }
+}
+
+/// Encode l'image en JPEG : `[1][JPEG]`.
+fn jpeg(img: &image::RgbaImage, quality: u8) -> Bytes {
+    let (w, h) = img.dimensions();
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    for px in img.as_raw().as_chunks::<4>().0 {
+        rgb.extend_from_slice(&px[..3]);
+    }
+    let mut out = Vec::with_capacity(rgb.len() / 10 + 1);
+    out.push(BIN_FRAME_JPEG);
+    JpegEncoder::new_with_quality(&mut out, quality)
+        .encode(&rgb, w, h, ExtendedColorType::Rgb8)
+        .expect("l'encodage JPEG en mémoire n'échoue pas");
+    Bytes::from(out)
+}
+
+/// Encodeur H.264 (OpenH264) pour une taille d'image donnée.
+struct H264 {
+    size: (u32, u32),
+    encoder: Encoder,
+    yuv: YUVBuffer,
+    seq: u32,
+}
+
+impl H264 {
+    fn new(size: (u32, u32), fps: u8, bitrate_kbps: u32) -> Result<Self, openh264::Error> {
+        let (w, h) = size;
+        let auto = (u64::from(w) * u64::from(h) * u64::from(fps) / 8).clamp(1_000_000, 8_000_000) as u32;
+        let bps = if bitrate_kbps > 0 {
+            bitrate_kbps.saturating_mul(1000)
+        } else {
+            auto
+        };
+        let config = EncoderConfig::new()
+            .usage_type(UsageType::ScreenContentRealTime)
+            .profile(Profile::Baseline)
+            .rate_control_mode(RateControlMode::Bitrate)
+            .bitrate(BitRate::from_bps(bps))
+            .max_frame_rate(FrameRate::from_hz(f32::from(fps)))
+            // Une image identique produit une petite image P au lieu d'être
+            // sautée : l'image de rappel garde son rôle.
+            .skip_frames(false);
+        Ok(Self {
+            size,
+            encoder: Encoder::with_api_config(OpenH264API::from_source(), config)?,
+            yuv: YUVBuffer::new(w as usize, h as usize),
+            seq: 0,
+        })
+    }
+
+    fn force_keyframe(&mut self) {
+        self.encoder.force_intra_frame();
+    }
+
+    /// Encode une image : `[5][drapeaux][numéro][Annex B]`, ou `None` si
+    /// l'encodeur n'a rien produit.
+    fn encode(&mut self, img: &image::RgbaImage) -> Result<Option<Bytes>, openh264::Error> {
+        let (w, h) = self.size;
+        self.yuv
+            .read_rgba8(RgbaSliceU8::new(img.as_raw(), (w as usize, h as usize)));
+        let bitstream = self.encoder.encode(&self.yuv)?;
+        let key = match bitstream.frame_type() {
+            FrameType::IDR | FrameType::I => true,
+            FrameType::P | FrameType::IPMixed => false,
+            FrameType::Skip | FrameType::Invalid => return Ok(None),
+        };
+        let mut out = Vec::with_capacity(6 + 64 * 1024);
+        out.push(BIN_FRAME_H264);
+        out.push(if key { H264_KEYFRAME } else { 0 });
+        out.extend_from_slice(&self.seq.to_be_bytes());
+        bitstream.write_vec(&mut out);
+        self.seq = self.seq.wrapping_add(1);
+        Ok(Some(Bytes::from(out)))
+    }
+}
+
+/// Pour les curseurs des contrôleurs affichés sur l'écran de l'hôte.
+enum MarkerEvent {
+    /// Le contrôleur `slot` a placé le pointeur là (pixels de l'écran).
+    Move(usize, i32, i32),
+    Click(usize),
+    Leave(usize),
+    Name(usize, String),
+}
+
+/// Le curseur d'un contrôleur sur l'écran de l'hôte.
+struct ShownMarker {
+    marker: synkeus_system::marker::Marker,
+    last: Option<(i32, i32)>,
+    shown: bool,
+    last_move: Instant,
+    flash_until: Option<Instant>,
+}
+
+/// Affiche le curseur de chaque contrôleur sur l'écran de l'hôte, à sa
+/// couleur, pour la personne assise devant : il suit son pointeur, s'éclaire
+/// aux clics, et s'efface quand le contrôleur ne bouge plus. Le pointeur réel
+/// est celui du dernier qui a bougé : seule sa flèche masque le curseur
+/// système, et elle s'efface dès que la souris bouge sur place.
+fn marker_loop(rx: std::sync::mpsc::Receiver<MarkerEvent>) {
+    use std::sync::mpsc::RecvTimeoutError;
+    /// Effacé après ce délai sans mouvement du contrôleur.
+    const IDLE: Duration = Duration::from_secs(3);
+    /// Juste après un mouvement, le pointeur n'est peut-être pas encore
+    /// arrivé : pas de comparaison pendant ce délai.
+    const SETTLE: Duration = Duration::from_millis(250);
+    const FLASH: Duration = Duration::from_millis(250);
+    /// Écart (pixels) au-delà duquel la souris a été bougée sur place.
+    const TOLERANCE: i32 = 4;
+
+    let mut markers: HashMap<usize, ShownMarker> = HashMap::new();
+    let mut names: HashMap<usize, String> = HashMap::new();
+    // Celui qui a bougé le pointeur en dernier.
+    let mut owner: Option<usize> = None;
+    // Faux dès qu'un curseur n'a pas pu être créé (pas de X11) : on n'essaie plus.
+    let mut supported = true;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(MarkerEvent::Move(slot, x, y)) => {
+                if !supported {
+                    continue;
+                }
+                if let std::collections::hash_map::Entry::Vacant(entry) = markers.entry(slot) {
+                    let color = synkeus_proto::CONTROLLER_COLORS[slot % synkeus_proto::MAX_VIEWERS];
+                    let name = names.get(&slot).map_or("", String::as_str);
+                    let Some(marker) = synkeus_system::marker::Marker::new(color, name) else {
+                        supported = false;
+                        continue;
+                    };
+                    entry.insert(ShownMarker {
+                        marker,
+                        last: None,
+                        shown: false,
+                        last_move: Instant::now(),
+                        flash_until: None,
+                    });
+                }
+                if owner != Some(slot) {
+                    if let Some(previous) = owner.and_then(|o| markers.get_mut(&o)) {
+                        previous.marker.set_hides_cursor(false);
+                    }
+                    owner = Some(slot);
+                }
+                let m = markers.get_mut(&slot).expect("créé plus haut");
+                m.marker.set_hides_cursor(true);
+                m.marker.show_at(x, y);
+                (m.last, m.shown, m.last_move) = (Some((x, y)), true, Instant::now());
+            }
+            Ok(MarkerEvent::Click(slot)) => {
+                if let Some(m) = markers.get_mut(&slot)
+                    && let Some((x, y)) = m.last
+                {
+                    m.marker.show_at(x, y);
+                    m.marker.set_flash(true);
+                    (m.shown, m.last_move) = (true, Instant::now());
+                    m.flash_until = Some(Instant::now() + FLASH);
+                }
+            }
+            Ok(MarkerEvent::Name(slot, name)) => {
+                names.insert(slot, name);
+            }
+            Ok(MarkerEvent::Leave(slot)) => {
+                // Détruit, la flèche disparaît et rend le curseur système.
+                markers.remove(&slot);
+                names.remove(&slot);
+                if owner == Some(slot) {
+                    owner = None;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        for (slot, m) in &mut markers {
+            if m.flash_until.is_some_and(|t| Instant::now() >= t) {
+                m.marker.set_flash(false);
+                m.flash_until = None;
+            }
+            let (true, Some((tx, ty))) = (m.shown, m.last) else {
+                continue;
+            };
+            let since = m.last_move.elapsed();
+            let taken_back = owner == Some(*slot)
+                && since > SETTLE
+                && m.marker
+                    .pointer()
+                    .is_some_and(|(x, y)| (x - tx).abs() > TOLERANCE || (y - ty).abs() > TOLERANCE);
+            if since > IDLE || taken_back {
+                m.marker.hide();
+                m.shown = false;
+                if taken_back {
+                    m.last = None;
+                }
+            }
+        }
+    }
+}
+
+fn input_loop(
+    rx: std::sync::mpsc::Receiver<Input>,
+    geometry: Arc<Mutex<Option<Geometry>>>,
+    output: mpsc::UnboundedSender<PeerMsg>,
+    marker: std::sync::mpsc::Sender<MarkerEvent>,
+) {
+    let mut enigo = match Enigo::new(&Settings::default()) {
+        Ok(e) => e,
+        Err(e) => {
+            host_error(&output, format!("contrôle de la souris et du clavier impossible : {e}"));
+            // On vide le canal jusqu'à la fin de la session.
+            for _ in rx {}
+            return;
+        }
+    };
+    // Touches enfoncées, par contrôleur et code physique : la touche relâchée
+    // est celle qui a été pressée, même si les modificateurs ont changé
+    // entre-temps.
+    let mut keys: HashMap<(usize, String), Key> = HashMap::new();
+    let mut buttons: Vec<(usize, Button)> = Vec::new();
+
+    for input in rx {
+        synkeus_system::follow_input_desktop();
+        let (slot, msg) = match input {
+            Input::Event(slot, msg) => (slot, msg),
+            Input::Name(slot, name) => {
+                let _ = marker.send(MarkerEvent::Name(slot, name));
+                continue;
+            }
+            Input::Leave(slot) => {
+                let _ = marker.send(MarkerEvent::Leave(slot));
+                for (_, k) in keys.extract_if(|(s, _), _| *s == slot) {
+                    let _ = enigo.key(k, Direction::Release);
+                }
+                for (_, b) in buttons.extract_if(.., |(s, _)| *s == slot) {
+                    let _ = enigo.button(b, Direction::Release);
+                }
+                continue;
+            }
+        };
+        let result = match msg {
+            PeerMsg::MouseMove { x, y } => {
+                let Some(g) = *geometry.lock().unwrap_or_else(|e| e.into_inner()) else {
+                    continue;
+                };
+                let px = g.x + (x.clamp(0.0, 1.0) * (g.width.saturating_sub(1)) as f32).round() as i32;
+                let py = g.y + (y.clamp(0.0, 1.0) * (g.height.saturating_sub(1)) as f32).round() as i32;
+                let moved = enigo.move_mouse(px, py, Coordinate::Abs);
+                let _ = marker.send(MarkerEvent::Move(slot, px, py));
+                moved
+            }
+            PeerMsg::MouseButton { button, down } => {
+                let b = match button {
+                    MouseButton::Left => Button::Left,
+                    MouseButton::Middle => Button::Middle,
+                    MouseButton::Right => Button::Right,
+                };
+                if down {
+                    let _ = marker.send(MarkerEvent::Click(slot));
+                    buttons.push((slot, b));
+                } else {
+                    buttons.retain(|x| *x != (slot, b));
+                }
+                enigo.button(b, if down { Direction::Press } else { Direction::Release })
+            }
+            PeerMsg::Wheel { dx, dy } => {
+                let mut r = Ok(());
+                if dy != 0 {
+                    r = enigo.scroll(dy.clamp(-20, 20), Axis::Vertical);
+                }
+                if dx != 0 && r.is_ok() {
+                    r = enigo.scroll(dx.clamp(-20, 20), Axis::Horizontal);
+                }
+                r
+            }
+            PeerMsg::Key { key, code, down: true } => match map_key(&key) {
+                Some(k) => {
+                    // Une répétition automatique ne doit pas changer la touche mémorisée.
+                    let k = *keys.entry((slot, code)).or_insert(k);
+                    enigo.key(k, Direction::Press)
+                }
+                None => continue,
+            },
+            PeerMsg::Key { key, code, down: false } => match keys.remove(&(slot, code)).or_else(|| map_key(&key)) {
+                Some(k) => enigo.key(k, Direction::Release),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if let Err(e) = result {
+            tracing::debug!("injection : {e}");
+        }
+    }
+
+    // Fin de session : rien ne doit rester enfoncé.
+    for (_, k) in keys.drain() {
+        let _ = enigo.key(k, Direction::Release);
+    }
+    for (_, b) in buttons {
+        let _ = enigo.button(b, Direction::Release);
+    }
+}
+
+/// Traduit `KeyboardEvent.key` (touche logique, selon la disposition du
+/// clavier du contrôleur) en touche à simuler.
+fn map_key(key: &str) -> Option<Key> {
+    let k = match key {
+        "Enter" => Key::Return,
+        "Backspace" => Key::Backspace,
+        "Tab" => Key::Tab,
+        "Escape" => Key::Escape,
+        " " | "Spacebar" => Key::Space,
+        "ArrowUp" => Key::UpArrow,
+        "ArrowDown" => Key::DownArrow,
+        "ArrowLeft" => Key::LeftArrow,
+        "ArrowRight" => Key::RightArrow,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "PageUp" => Key::PageUp,
+        "PageDown" => Key::PageDown,
+        "Delete" => Key::Delete,
+        "Shift" => Key::Shift,
+        "Control" => Key::Control,
+        "Alt" => Key::Alt,
+        // Touche Windows, ou Commande sous macOS.
+        "Meta" | "OS" => Key::Meta,
+        #[cfg(not(target_os = "macos"))]
+        "Insert" => Key::Insert,
+        #[cfg(not(target_os = "macos"))]
+        "PrintScreen" => Key::PrintScr,
+        #[cfg(not(target_os = "macos"))]
+        "Pause" => Key::Pause,
+        "F1" => Key::F1,
+        "F2" => Key::F2,
+        "F3" => Key::F3,
+        "F4" => Key::F4,
+        "F5" => Key::F5,
+        "F6" => Key::F6,
+        "F7" => Key::F7,
+        "F8" => Key::F8,
+        "F9" => Key::F9,
+        "F10" => Key::F10,
+        "F11" => Key::F11,
+        "F12" => Key::F12,
+        // Verrouillage majuscules, AltGr et touches mortes : le caractère
+        // final est déjà transmis tel quel par la touche suivante.
+        _ => {
+            let mut chars = key.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if !c.is_control() => Key::Unicode(c),
+                _ => return None,
+            }
+        }
+    };
+    Some(k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys() {
+        assert_eq!(map_key("a"), Some(Key::Unicode('a')));
+        assert_eq!(map_key("é"), Some(Key::Unicode('é')));
+        assert_eq!(map_key("Enter"), Some(Key::Return));
+        assert_eq!(map_key("Dead"), None);
+        assert_eq!(map_key("CapsLock"), None);
+        assert_eq!(map_key("AltGraph"), None);
+    }
+
+    #[test]
+    fn several_screens_assembled() {
+        let g = |x, y, width, height| Geometry { x, y, width, height };
+        // Écran principal 200×100 à (0, 0), second 100×50 à sa gauche, plus bas.
+        let left = g(-100, 30, 100, 50);
+        let main = g(0, 0, 200, 100);
+        let bounds = bounding([main, left].into_iter());
+        assert_eq!(bounds, g(-100, 0, 300, 100));
+        let red = image::Rgba([255, 0, 0, 255]);
+        let blue = image::Rgba([0, 0, 255, 255]);
+        // Le premier à l'échelle 2 (haute densité), le second à l'échelle 1 : agrandi.
+        let images = [
+            (image::RgbaImage::from_pixel(400, 200, red), main),
+            (image::RgbaImage::from_pixel(100, 50, blue), left),
+        ];
+        let out = assemble(&images, bounds);
+        assert_eq!(out.dimensions(), (600, 200));
+        assert_eq!(*out.get_pixel(10, 10), image::Rgba([0, 0, 0, 255])); // vide : noir
+        assert_eq!(*out.get_pixel(100, 100), blue);
+        assert_eq!(*out.get_pixel(300, 100), red);
+        assert_eq!(*out.get_pixel(599, 199), red);
+        assert_eq!(bounding(std::iter::empty()).width, 0);
+    }
+
+    #[test]
+    fn jpeg_and_scaling() {
+        let img = image::RgbaImage::from_pixel(3000, 1000, image::Rgba([10, 200, 30, 255]));
+        let scaled = scale(&img, 1920, false);
+        assert_eq!(scaled.dimensions(), (1920, 640));
+        let frame = jpeg(&scaled, 70);
+        assert_eq!(frame[0], BIN_FRAME_JPEG);
+        let decoded = image::load_from_memory(&frame[1..]).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (1920, 640));
+        // Dimensions impaires : rognées d'un pixel pour le H.264.
+        let odd = image::RgbaImage::new(801, 601);
+        assert_eq!(scale(&odd, 1920, true).dimensions(), (800, 600));
+        assert!(matches!(scale(&odd, 1920, false), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn h264_frames() {
+        let mut enc = H264::new((320, 240), 15, 0).unwrap();
+        let img = image::RgbaImage::from_fn(320, 240, |x, y| image::Rgba([x as u8, y as u8, 128, 255]));
+        let first = enc.encode(&img).unwrap().unwrap();
+        assert_eq!(first[0], BIN_FRAME_H264);
+        assert_eq!(first[1], H264_KEYFRAME, "la première image est une image clé");
+        assert_eq!(&first[2..6], &0u32.to_be_bytes());
+        let second = enc.encode(&img).unwrap().unwrap();
+        assert_eq!(second[1], 0, "puis des images P");
+        assert_eq!(&second[2..6], &1u32.to_be_bytes());
+        enc.force_keyframe();
+        let third = enc.encode(&img).unwrap().unwrap();
+        assert_eq!(third[1], H264_KEYFRAME, "image clé à la demande");
+    }
+}

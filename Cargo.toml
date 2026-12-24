@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = ["crates/proto", "crates/e2e", "crates/server", "crates/core", "crates/system", "crates/client", "crates/web"]
+
+[workspace.package]
+version = "0.8.2"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/plooum/synkeus"
+rust-version = "1.92"
+
+[workspace.dependencies]
+synkeus-proto = { path = "crates/proto" }
+synkeus-core = { path = "crates/core" }
+synkeus-e2e = { path = "crates/e2e" }
+synkeus-system = { path = "crates/system" }
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "fs", "signal"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
+webpki-roots = "1"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+bytes = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# La capture et l'encodage d'image sont trop lents sans optimisation, même en debug.
+# Client web : module WebAssembly téléchargé par le navigateur, le plus petit possible.
+[profile.release.package.synkeus-web]
+opt-level = "s"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Le chiffrement (code générique instancié dans le cœur) serait trop lent
+# sans optimisation, même en développement.
+[profile.dev.package.synkeus-core]
+opt-level = 2
+
+[profile.dev.package.synkeus-e2e]
+opt-level = 2
