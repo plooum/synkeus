@@ -2,6 +2,8 @@
 
 # SynKeus
 
+**Français** · [English](README.en.md)
+
 [![CI](https://github.com/plooum/synkeus/actions/workflows/ci.yml/badge.svg)](https://github.com/plooum/synkeus/actions/workflows/ci.yml)
 [![Dernière version](https://img.shields.io/github/v/release/plooum/synkeus?label=version)](https://github.com/plooum/synkeus/releases/latest)
 
@@ -11,33 +13,41 @@ Vous hébergez vous-même le serveur relais. Les clients s'y connectent en TLS, 
 
 > Le nom vient du grec *syn* (« ensemble ») et de *Lynkeus* (Lyncée), l'Argonaute dont la vue perçait les murs et portait au loin.
 
-## État du projet
+**[Guide de démarrage](docs/guide.md)** : installer le serveur, installer un client, le configurer.
 
-Version 0.3 : prise en main chiffrée de bout en bout, vidéo H.264, chat, fichiers, presse-papier partagé, service de session et service système.
+## Fonctionnalités
 
-> La version 0.3 passe au protocole 2 (chiffrement de bout en bout) : mettez à jour le serveur et tous les clients en même temps.
+- **Serveur relais auto-hébergé**, installé par un script guidé : TLS avec échange de clés post-quantique, mots de passe par client ou par groupe, tableau de bord d'administration.
+- **Numéro stable** pour chaque appareil, de 3 à 12 chiffres (paramétrable).
+- **Chiffrement de bout en bout** entre les deux appareils, avec un code de sécurité à comparer.
+- **Deux modes d'accès** : standard (chaque demande est acceptée à la main) ou sans surveillance (mot de passe d'accès).
+- **Vidéo H.264** à la taille native de l'écran, jusqu'à la 4K (JPEG en secours), tous les écrans à la fois, zoom et plein écran.
+- **Souris et clavier**, accents compris, et **jusqu'à 8 contrôleurs** en même temps, chacun avec son curseur et sa couleur.
+- **Discussion, fichiers et presse-papier** (texte) dans les deux sens.
+- **Carnet d'ordinateurs** : noms, groupes, recherche.
+- **Client web** : prendre la main depuis le navigateur, sans rien installer.
+- **Service de session** (démarrage caché) et **service système** (accès avant l'ouverture de session).
 
-| Fonctionnalité | État |
-|---|---|
-| Serveur relais auto-hébergé, chiffré (TLS, échange de clés post-quantique) | ✅ |
-| Numéro attribué par le serveur, stable, de 3 à 12 chiffres (paramétrable) | ✅ |
-| Mot de passe du serveur facultatif | ✅ |
-| Adresse, accès au serveur et réglages mémorisés d'un lancement à l'autre | ✅ |
-| Mode standard : la demande doit être acceptée sur l'appareil distant | ✅ |
-| Mode sans surveillance : acceptation automatique avec mot de passe | ✅ |
-| Affichage de l'écran distant, souris et clavier (accents compris) | ✅ |
-| Icône dans la zone de notification, fermeture de la fenêtre sans quitter | ✅ |
-| Chat intégré, dans les deux sens | ✅ |
-| Transfert de fichiers dans les deux sens (sélecteur ou glisser-déposer, vérification SHA-256) | ✅ |
-| Presse-papier partagé (texte), désactivable | ✅ |
-| Service de session : démarrage caché à l'ouverture de session (bouton installer / désinstaller) | ✅ |
-| Service système : accès sans surveillance avant l'ouverture de session (administrateur) | ✅ Linux X11 · ⚠️ Windows et macOS non testés |
-| Vidéo H.264 à la taille native de l'écran, jusqu'à la 4K (JPEG en secours) | ✅ |
-| Curseur de l'ordinateur distant (forme et position) | ✅ Linux X11, Windows · ⏳ macOS |
-| Curseur du contrôleur affiché sur l'ordinateur contrôlé | ✅ Linux X11, Windows · ⏳ macOS |
-| Plusieurs contrôleurs en même temps (jusqu'à 8), chacun avec son curseur et sa couleur | ✅ Linux X11 · ⚠️ Windows non testé · ⏳ macOS |
-| Chiffrement de bout en bout entre les deux appareils, code de sécurité à comparer | ✅ |
-| Plusieurs écrans, Ctrl+Alt+Suppr, installateurs signés | ⏳ plus tard |
+### Selon le système
+
+| Ordinateur contrôlé | Linux X11 | Linux Wayland | Windows | macOS |
+|---|---|---|---|---|
+| Prise en main | ✅ | ⚠️ après autorisation du bureau | ✅ | ✅ après autorisation |
+| Curseurs (ordinateur distant et contrôleurs) | ✅ | ❌ | ✅ | ❌ pas encore |
+| Plusieurs contrôleurs à la fois | ✅ | ⚠️ sans curseurs | ⚠️ non testé | ⚠️ sans curseurs |
+| Service système | ✅ | ❌ | ⚠️ non testé | ⚠️ non testé |
+
+## Feuille de route
+
+L'essentiel est en place. Il reste à terminer :
+
+- [ ] **Windows et macOS** : essayer le service système en conditions réelles, et plusieurs contrôleurs à la fois sous Windows
+- [ ] **Windows** : envoyer Ctrl+Alt+Suppr à l'ordinateur contrôlé (le client web a un bouton, mais Windows réserve cette combinaison et ignore les frappes simulées)
+- [ ] **macOS** : afficher le curseur de l'ordinateur distant et ceux des contrôleurs
+- [ ] **Installateurs signés** pour Windows et macOS, sans avertissement à l'ouverture
+- [ ] **Interface en anglais** : application, tableau de bord et script d'installation
+
+Limite connue : sous Linux, le service système et l'accès sans surveillance complet demandent X11, car Wayland impose une autorisation du bureau.
 
 ## Télécharger
 
@@ -74,6 +84,7 @@ Le dépôt est un espace de travail Cargo :
 | [`crates/core`](crates/core) | Cœur du client : connexion, chiffrement de bout en bout, capture et vidéo, injection souris/clavier, fichiers, presse-papier |
 | [`crates/system`](crates/system) | Intégration au système : démarrage automatique, service système et superviseur (sans dépendance C, vérifiable pour toutes les plateformes) |
 | [`crates/client`](crates/client) | Application de bureau `synkeus` (Tauri), interface dans [`ui/`](crates/client/ui) |
+| [`docs`](docs) | Guide de démarrage, en français et en anglais |
 | [`deploy`](deploy) | Installation guidée du serveur, exemple de configuration, Docker Compose, service systemd |
 
 Une seule base de code sert pour les trois systèmes. La capture d'écran ([xcap](https://crates.io/crates/xcap)) et l'injection d'entrées ([enigo](https://crates.io/crates/enigo)) s'adaptent au système. La vidéo est encodée par [OpenH264](https://github.com/cisco/openh264), compilé depuis ses sources, et décodée par le moteur web de l'application (WebCodecs).
@@ -81,6 +92,8 @@ Une seule base de code sert pour les trois systèmes. La capture d'écran ([xcap
 ## Héberger le serveur
 
 ### Installation guidée (Linux)
+
+Pas à pas dans le [guide de démarrage](docs/guide.md#1-installer-le-serveur).
 
 Sur un serveur Linux avec systemd (x86_64 ou ARM64), connecté en terminal :
 
@@ -178,6 +191,8 @@ cd crates/client && cargo tauri build   # installateurs : .deb/.rpm/AppImage, .m
 Les installateurs doivent être construits sur le système visé. L'intégration continue s'en charge : [`ci.yml`](.github/workflows/ci.yml) lance Clippy et les tests sous Linux et Windows à chaque envoi, et [`ci-macos.yml`](.github/workflows/ci-macos.yml) fait de même sous macOS, à part et sans bloquer (les machines macOS de GitHub manquent souvent). [`release.yml`](.github/workflows/release.yml) publie une version quand une étiquette `vX.Y.Z` est poussée, dès qu'un des quatre groupes (clients Linux, client Windows, serveurs Linux, macOS) est construit ; les fichiers des autres s'y ajoutent ensuite. L'étiquette doit correspondre à la version de `Cargo.toml` et avoir son entrée dans [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Utiliser
+
+Première installation : suivez le [guide de démarrage](docs/guide.md#2-installer-un-client-linux).
 
 1. Sur l'accueil, saisissez l'adresse du serveur (`serveur.exemple.org`, `192.168.1.10:8443` ou `wss://…`) et le mot de passe que son administrateur vous a donné, puis cliquez sur **Se connecter**. L'adresse est mémorisée, avec une clé tirée du mot de passe (jamais le mot de passe lui-même). Tant que le serveur n'est pas joignable ou refuse le mot de passe, l'accueil le signale et permet de corriger.
 2. Votre **numéro** s'affiche dans **Être aidé** : communiquez-le à la personne qui doit prendre la main.

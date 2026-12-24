@@ -1,0 +1,181 @@
+<p align="center"><img src="crates/client/icons/128x128.png" alt="" width="96"></p>
+
+# SynKeus
+
+[Français](README.md) · **English**
+
+[![CI](https://github.com/plooum/synkeus/actions/workflows/ci.yml/badge.svg)](https://github.com/plooum/synkeus/actions/workflows/ci.yml)
+[![Latest version](https://img.shields.io/github/v/release/plooum/synkeus?label=version)](https://github.com/plooum/synkeus/releases/latest)
+
+**Free, self-hosted remote control** for Linux, Windows and macOS.
+
+You host the relay server yourself. Clients connect to it over TLS and receive an easy-to-remember number, and anyone can take control of another device by entering its number.
+
+> The name comes from the Greek *syn* ("together") and *Lynkeus* (Lynceus), the Argonaut whose sight pierced walls and reached far away.
+
+**[Getting started](docs/guide.en.md)**: install the server, install a client, configure it.
+
+The interface, the scripts and the code comments are in French only for now.
+
+## Features
+
+- **Self-hosted relay server**, installed by a guided script: TLS with post-quantum key exchange, passwords per client or per group, administration dashboard.
+- **Stable number** for each device, 3 to 12 digits (configurable).
+- **End-to-end encryption** between the two devices, with a security code to compare.
+- **Two access modes**: standard (each request is accepted by hand) or unattended (access password).
+- **H.264 video** at the screen's native size, up to 4K (JPEG as a fallback), all screens at once, zoom and full screen.
+- **Mouse and keyboard**, accents included, and **up to 8 controllers** at the same time, each with their own cursor and colour.
+- **Chat, files and clipboard** (text) in both directions.
+- **Computer address book**: names, groups, search.
+- **Web client**: take control from the browser, with nothing to install.
+- **Session service** (hidden start) and **system service** (access before anyone logs in).
+
+### By system
+
+| Controlled computer | Linux X11 | Linux Wayland | Windows | macOS |
+|---|---|---|---|---|
+| Remote control | ✅ | ⚠️ once the desktop allows it | ✅ | ✅ once authorised |
+| Cursors (remote computer and controllers) | ✅ | ❌ | ✅ | ❌ not yet |
+| Several controllers at once | ✅ | ⚠️ no cursors | ⚠️ untested | ⚠️ no cursors |
+| System service | ✅ | ❌ | ⚠️ untested | ⚠️ untested |
+
+## Roadmap
+
+The essentials are in place. Still to be completed:
+
+- [ ] **Windows and macOS**: test the system service in real conditions, and several controllers at once on Windows
+- [ ] **Windows**: send Ctrl+Alt+Del to the controlled computer (the web client has a button, but Windows reserves this combination and ignores simulated keystrokes)
+- [ ] **macOS**: show the remote computer's cursor and the controllers' cursors
+- [ ] **Signed installers** for Windows and macOS, with no warning when opened
+- [ ] **English interface**: application, dashboard and installation script
+
+Known limitation: on Linux, the system service and full unattended access require X11, because Wayland imposes a desktop permission.
+
+## Download
+
+The installers and the relay server for each version are on the [releases page](https://github.com/plooum/synkeus/releases/latest):
+
+| System | Client | Relay server |
+|---|---|---|
+| Linux x86_64 and ARM64 | `.AppImage`, `.deb`, `.rpm` | `synkeus-server-…-linux-musl.tar.gz` (static, any distribution) or `…-linux-gnu.tar.gz` (glibc 2.38 or later) |
+| Windows 10/11 | `…-setup.exe` or `.msi` | `synkeus-server-…-windows-msvc.zip` |
+| macOS (Apple Silicon and Intel) | `.dmg` | `synkeus-server-…-apple-darwin.tar.gz` |
+
+The installers are not signed by a recognised publisher. On Windows, SmartScreen may ask for confirmation (*More info* → *Run anyway*). On macOS, open the application the first time with right-click → *Open*. On Linux, the system service requires the `.deb` or `.rpm` package rather than the AppImage.
+
+## How it works
+
+The controller and the host (the controlled computer) each open a TLS connection to the relay server, which assigns the numbers, forwards the requests and relays the sessions. Everything that passes between the two devices is end-to-end encrypted: the server cannot read it.
+
+The repository is a Cargo workspace:
+
+| Folder | Role |
+|---|---|
+| [`crates/proto`](crates/proto) | Shared protocol (JSON and binary messages) |
+| [`crates/server`](crates/server) | `synkeus-server` relay server |
+| [`crates/core`](crates/core) | Client core: connection, end-to-end encryption, capture and video, mouse/keyboard injection, files, clipboard |
+| [`crates/e2e`](crates/e2e), [`crates/web`](crates/web) | End-to-end encryption, and its WebAssembly build for the web client |
+| [`crates/system`](crates/system) | System integration: automatic start, system service and supervisor |
+| [`crates/client`](crates/client) | `synkeus` desktop application (Tauri) |
+| [`docs`](docs) | Getting-started guide, in French and English |
+| [`deploy`](deploy) | Guided server installation, sample configuration, Docker Compose, systemd service |
+
+## Hosting the server
+
+### Guided installation (Linux)
+
+On a Linux server with systemd (x86_64 or ARM64), from a terminal:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/installer-serveur.sh
+sudo sh installer-serveur.sh
+```
+
+The [guide](docs/guide.en.md#1-install-the-server) translates its questions. The script takes care of the binary (SHA-256 checked), the certificate (Let's Encrypt with automatic renewal, self-signed, your own files, or none behind an HTTPS reverse proxy), the passwords, the systemd service and the firewall. Run it again to update the server or redo its configuration.
+
+### With Docker
+
+```bash
+docker build -t synkeus-server .
+docker run -d --name synkeus -p 8443:8443 -v synkeus-data:/data synkeus-server
+docker logs synkeus   # shows the certificate's fingerprint
+```
+
+Or with [`deploy/docker-compose.yml`](deploy/docker-compose.yml).
+
+### By hand
+
+```bash
+cargo build --release -p synkeus-server
+./target/release/synkeus-server --listen 0.0.0.0:8443 --id-length 9
+```
+
+Main options (also available as `SYNKEUS_*` variables or in a TOML file, see [`deploy/synkeus-server.example.toml`](deploy/synkeus-server.example.toml)):
+
+| Option | Role | Default |
+|---|---|---|
+| `--listen` | Listening address | `0.0.0.0:8443` |
+| `--id-length` | Digits in the numbers (3 to 12) | `9` |
+| `--password` | Shared client password, in addition to those created from the dashboard | none |
+| `--admin-password` | Dashboard administration password (different from the clients' one) | none: dashboard disabled |
+| `--hash-password` | Reads a password from standard input and prints its Argon2id hash, to use instead of the password | — |
+| `--hash-config` | Replaces the clear-text passwords in the configuration file with their hashes | — |
+| `--data-dir` | Assigned numbers, client passwords, self-signed certificate | `data` |
+| `--tls-cert`, `--tls-key` | PEM certificate and key | self-signed |
+| `--no-tls` | Only behind an HTTPS reverse proxy | — |
+
+Without any client password, anyone can connect to the server.
+
+### Dashboard
+
+The server also serves an administration page at its own address (for example `https://synkeus.example.org:8443/`). It opens only with the administration password. It shows the online devices, the pending requests and the current sessions, and manages the client passwords: one per person or per group. Deleting a password disconnects the devices that use it. ***Prendre la main*** (take control) opens the web client.
+
+## The client
+
+See the [guide](docs/guide.en.md#2-install-a-client-linux) to install and configure it.
+
+### System notes
+
+- **macOS**: authorise Synkeus in *System Settings → Privacy & Security*, under *Screen Recording* and *Accessibility*.
+- **Linux, Wayland**: capture goes through the desktop portal, which asks for permission; unattended control is therefore limited. Under X11, everything works directly.
+- **Windows**: windows started as administrator and the lock screen can only be controlled with the system service.
+- **Video**: on Linux, H.264 decoding relies on GStreamer (`gstreamer1.0-libav`); without it, the host sends JPEG.
+
+Settings are in `~/.config/synkeus/config.toml` (Linux), `%APPDATA%\Synkeus\Synkeus\config\config.toml` (Windows) or `~/Library/Application Support/org.Synkeus.Synkeus/config.toml` (macOS).
+
+### Build
+
+Requires [Rust](https://rustup.rs) 1.92 or later. On Linux (Debian/Ubuntu), also install:
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev libgbm-dev clang
+```
+
+Then:
+
+```bash
+cargo run -p synkeus-client          # run in development
+cargo install tauri-cli --version '^2'
+cd crates/client && cargo tauri build   # installers: .deb/.rpm/AppImage, .msi/.exe, .dmg
+cargo test --workspace                  # tests
+```
+
+## Security
+
+- Everything goes through TLS 1.2/1.3, with a hybrid post-quantum key exchange when both sides support it. The client refuses `ws://` and `http://` addresses.
+- **End-to-end encryption**: the two devices exchange X25519 keys, then encrypt messages, keystrokes, images, files and clipboard with ChaCha20-Poly1305. The server only sees the type of the binary messages, the device numbers, and the times and volumes of the sessions.
+- **Without an access password, protection against a malicious server relies on comparing the security code**: do it every time.
+- **The unattended access password is never transmitted**: it authenticates the key exchange through SPAKE2. After 5 failures in 10 minutes, unattended access is suspended.
+- The controlled computer opens a session only if it has accepted it itself, whatever the server claims.
+- The server stores passwords only as Argon2id hashes. The application stores a key derived from the server password, not the password; that key is enough to connect to the server, so protect the client's configuration file.
+- **Web client**: its code is supplied by the server. It protects against a server that listens, not against a modified server that would send different code. If you do not trust the server, use the application.
+
+The [French README](README.md#sécurité) gives more detail.
+
+## Licence
+
+[GNU AGPL v3 or later](LICENSE): any modified version made available, including over a network, must publish its source code.
+
+---
+
+AI-assisted.
