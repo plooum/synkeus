@@ -107,7 +107,7 @@ Sur l'ordinateur à contrôler, onglet **Réglages** :
 1. Sous **Accès à cet appareil**, choisissez **Sans surveillance**, saisissez un **mot de passe d'accès** (8 caractères au moins), puis **Enregistrer le mode d'accès**.
 2. Sous **Service**, installez au choix :
    - **Service de session** : SynKeus démarre avec votre session, sans droits d'administrateur ;
-   - **Service système** : l'ordinateur est joignable dès l'allumage, avant même l'ouverture de session. Il a son propre numéro, affiché sur l'accueil. Il demande les droits d'administrateur, une installation `.deb` ou `.rpm` et X11.
+   - **Service système** : l'ordinateur est joignable dès l'allumage, avant même l'ouverture de session. Il a son propre numéro, affiché sur l'accueil. Il demande les droits d'administrateur et, sous Linux, une installation `.deb` ou `.rpm` et X11 ; sous macOS, l'application doit être dans le dossier *Applications*.
 
 Pour s'y connecter, ouvrez **Mot de passe d'accès** sous le numéro, dans **Aider quelqu'un**, et saisissez ce mot de passe.
 
@@ -126,3 +126,5 @@ Pour s'y connecter, ouvrez **Mot de passe d'accès** sous le numéro, dans **Aid
 | Let's Encrypt échoue | Le nom de domaine désigne ce serveur, et le port 80 est ouvert |
 | L'empreinte du certificat a changé | Si vous n'avez pas changé le certificat du serveur, ne vous connectez pas |
 | Écran distant noir ou absent sous Linux | Session Wayland : ouvrez une session X11 |
+| Mac distant : seul le fond d'écran est visible, ou la souris ne répond pas | Les autorisations de macOS, dans l'onglet **Réglages** du Mac ; après une mise à jour, retirez SynKeus de la liste et ajoutez-le de nouveau |
+| Windows distant : l'image se fige sur une demande d'autorisation, ou Ctrl+Alt+Suppr est refusé | Installez le **service système** sur cet ordinateur |

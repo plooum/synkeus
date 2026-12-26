@@ -15,4 +15,4 @@ Les serveurs `linux-gnu` demandent une distribution récente (glibc 2.38 ou plus
 Les installateurs ne sont pas signés par un éditeur reconnu :
 
 - **Windows** : SmartScreen peut afficher « Windows a protégé votre ordinateur » ; cliquez sur *Informations complémentaires* puis *Exécuter quand même*.
-- **macOS** : l'application n'est pas notariée. Après l'avoir copiée dans *Applications*, ouvrez-la par clic droit → *Ouvrir*, ou lancez `xattr -dr com.apple.quarantine /Applications/Synkeus.app`.
+- **macOS** : l'application n'est pas notariée. Après l'avoir copiée dans *Applications*, ouvrez-la une fois, puis autorisez-la dans *Réglages Système → Confidentialité et sécurité → Ouvrir quand même*, ou lancez `xattr -dr com.apple.quarantine /Applications/Synkeus.app`.

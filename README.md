@@ -33,18 +33,16 @@ Vous hébergez vous-même le serveur relais. Les clients s'y connectent en TLS, 
 | Ordinateur contrôlé | Linux X11 | Linux Wayland | Windows | macOS |
 |---|---|---|---|---|
 | Prise en main | ✅ | ⚠️ après autorisation du bureau | ✅ | ✅ après autorisation |
-| Curseurs (ordinateur distant et contrôleurs) | ✅ | ❌ | ✅ | ❌ pas encore |
-| Plusieurs contrôleurs à la fois | ✅ | ⚠️ sans curseurs | ⚠️ non testé | ⚠️ sans curseurs |
-| Service système | ✅ | ❌ | ⚠️ non testé | ⚠️ non testé |
+| Curseurs (ordinateur distant et contrôleurs) | ✅ | ❌ | ✅ | ✅ MACTEST |
+| Plusieurs contrôleurs à la fois | ✅ | ⚠️ sans curseurs | ✅ | ✅ MACTEST |
+| Ctrl+Alt+Suppr | — | — | ✅ avec le service système | — |
+| Service système | ✅ | ❌ | ✅ | ✅ MACTEST |
 
 ## Feuille de route
 
 L'essentiel est en place. Il reste à terminer :
 
-- [ ] **Windows et macOS** : essayer le service système en conditions réelles, et plusieurs contrôleurs à la fois sous Windows
-- [ ] **Windows** : envoyer Ctrl+Alt+Suppr à l'ordinateur contrôlé (le client web a un bouton, mais Windows réserve cette combinaison et ignore les frappes simulées)
-- [ ] **macOS** : afficher le curseur de l'ordinateur distant et ceux des contrôleurs
-- [ ] **Installateurs signés** pour Windows et macOS, sans avertissement à l'ouverture
+MACROAD- [ ] **Installateurs signés** pour Windows et macOS, sans avertissement à l'ouverture
 - [ ] **Interface en anglais** : application, tableau de bord et script d'installation
 - [ ] **Client Android, prise en main** : contrôler un ordinateur depuis un téléphone ou une tablette, avec gestes tactiles et clavier virtuel
 - [ ] **Client Android, hôte** : partager l'écran de l'appareil et le laisser contrôler, après autorisation (capture d'écran et service d'accessibilité)
@@ -67,7 +65,7 @@ Les installateurs et le serveur relais de chaque version sont sur la [page des v
 | Windows 10/11 | `…-setup.exe` ou `.msi` | `synkeus-server-…-windows-msvc.zip` |
 | macOS (Apple Silicon et Intel) | `.dmg` | `synkeus-server-…-apple-darwin.tar.gz` |
 
-Les installateurs ne sont pas signés par un éditeur reconnu. Sous Windows, SmartScreen peut demander une confirmation (*Informations complémentaires* → *Exécuter quand même*). Sous macOS, ouvrez l'application la première fois par clic droit → *Ouvrir*. Le service système demande, sous Linux, le paquet `.deb` ou `.rpm` plutôt que l'AppImage.
+Les installateurs ne sont pas signés par un éditeur reconnu. Sous Windows, SmartScreen peut demander une confirmation (*Informations complémentaires* → *Exécuter quand même*). Sous macOS, l'application est bloquée à la première ouverture : autorisez-la dans *Réglages Système → Confidentialité et sécurité → Ouvrir quand même*. Le service système demande, sous Linux, le paquet `.deb` ou `.rpm` plutôt que l'AppImage.
 
 ## Fonctionnement
 
@@ -95,7 +93,7 @@ Le dépôt est un espace de travail Cargo :
 | [`docs`](docs) | Guide de démarrage, en français et en anglais |
 | [`deploy`](deploy) | Installation guidée du serveur, exemple de configuration, Docker Compose, service systemd |
 
-Une seule base de code sert pour les trois systèmes. La capture d'écran ([xcap](https://crates.io/crates/xcap)) et l'injection d'entrées ([enigo](https://crates.io/crates/enigo)) s'adaptent au système. La vidéo est encodée par [OpenH264](https://github.com/cisco/openh264), compilé depuis ses sources, et décodée par le moteur web de l'application (WebCodecs).
+Une seule base de code sert pour les trois systèmes. La capture d'écran ([xcap](https://crates.io/crates/xcap)) et l'injection d'entrées (API du système sous Windows et macOS, [enigo](https://crates.io/crates/enigo) sous Linux) s'adaptent au système. La vidéo est encodée par [OpenH264](https://github.com/cisco/openh264), compilé depuis ses sources, et décodée par le moteur web de l'application (WebCodecs).
 
 ## Héberger le serveur
 
@@ -196,7 +194,7 @@ cargo install tauri-cli --version '^2'
 cd crates/client && cargo tauri build   # installateurs : .deb/.rpm/AppImage, .msi/.exe, .dmg
 ```
 
-Les installateurs doivent être construits sur le système visé. L'intégration continue s'en charge : [`ci.yml`](.github/workflows/ci.yml) lance Clippy et les tests sous Linux et Windows à chaque envoi, et [`ci-macos.yml`](.github/workflows/ci-macos.yml) fait de même sous macOS, à part et sans bloquer (les machines macOS de GitHub manquent souvent). [`release.yml`](.github/workflows/release.yml) publie une version quand une étiquette `vX.Y.Z` est poussée, dès qu'un des quatre groupes (clients Linux, client Windows, serveurs Linux, macOS) est construit ; les fichiers des autres s'y ajoutent ensuite. L'étiquette doit correspondre à la version de `Cargo.toml` et avoir son entrée dans [`CHANGELOG.md`](CHANGELOG.md).
+Les installateurs doivent être construits sur le système visé. L'intégration continue s'en charge : [`ci.yml`](.github/workflows/ci.yml) lance Clippy et les tests sous Linux et Windows à chaque envoi, et [`ci-macos.yml`](.github/workflows/ci-macos.yml) fait de même sous macOS, à part et sans bloquer (les machines macOS de GitHub manquent souvent). Lancés à la main, ils essaient aussi l'application sur de vrais bureaux : souris, clavier, curseurs, installateurs et service système. [`release.yml`](.github/workflows/release.yml) publie une version quand une étiquette `vX.Y.Z` est poussée, dès qu'un des quatre groupes (clients Linux, client Windows, serveurs Linux, macOS) est construit ; les fichiers des autres s'y ajoutent ensuite. L'étiquette doit correspondre à la version de `Cargo.toml` et avoir son entrée dans [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Utiliser
 
@@ -230,8 +228,8 @@ L'onglet **Réglages** propose, sous **Service**, deux modes indépendants :
 - **Service de session** (*Installer*) : SynKeus démarre, caché dans la zone de notification, à chaque ouverture de votre session. Aucun droit d'administration n'est nécessaire. Sous Linux, c'est une entrée de démarrage automatique (`~/.config/autostart/synkeus.desktop`) ; sous Windows, la clé `Run` de l'utilisateur ; sous macOS, un agent launchd de l'utilisateur.
 - **Service système** (*Installer*, droits d'administrateur) : pour atteindre l'ordinateur même quand personne n'a ouvert de session, écran de connexion compris. Un superviseur démarre avec la machine et lance, dans la session graphique active, un agent sans fenêtre. Cet agent a **son propre numéro** (affiché sur l'accueil, sous celui de l'application) et n'accepte que l'accès sans surveillance, avec le mot de passe défini sur cet appareil : choisissez-en un avant l'installation. L'installation reprend aussi l'adresse du serveur et son certificat. Comme le service lance Synkeus avec les droits d'administrateur, il refuse un exécutable modifiable sans ces droits : installez Synkeus avec le paquet `.deb` ou `.rpm` (Linux, pas l'AppImage), avec l'installateur (Windows, dans Program Files) ou dans le dossier *Applications* (macOS).
   - **Linux** : unité systemd `synkeus.service` (root), configuration dans `/var/lib/synkeus`. La capture ne fonctionne que sous X11 (écran de connexion X11 compris) ; une session Wayland est signalée dans les réglages.
-  - **Windows** : service `Synkeus` (compte SYSTEM), configuration dans `C:\ProgramData\Synkeus`. L'agent suit le bureau actif : bureau de l'utilisateur, écran de connexion, invites UAC.
-  - **macOS** : agent launchd système (`/Library/LaunchAgents/org.synkeus.agent.plist`), actif à la prochaine ouverture de session ou au prochain démarrage. Les autorisations *Enregistrement de l'écran* et *Accessibilité* restent nécessaires.
+  - **Windows** : service `Synkeus` (compte SYSTEM), configuration dans `C:\ProgramData\Synkeus`. L'agent suit le bureau actif : bureau de l'utilisateur, écran de connexion, invites UAC. Il permet aussi d'envoyer Ctrl+Alt+Suppr. L'installateur l'arrête puis le relance lors d'une mise à jour, et le retire avec l'application.
+  - **macOS** : agent launchd système (`/Library/LaunchAgents/org.synkeus.agent.plist`), actif aussitôt dans la session ouverte, puis à chaque ouverture de session et dans la fenêtre de connexion. Si plusieurs personnes ont une session ouverte, l'agent de la session affichée répond. Les autorisations *Enregistrement de l'écran* et *Accessibilité* restent nécessaires. Désinstallez le service depuis l'application avant de la supprimer.
 
 L'exécutable peut aussi être piloté en ligne de commande par un administrateur : `synkeus --install-system-service <réglages.json>`, `synkeus --uninstall-system-service`.
 
@@ -239,9 +237,10 @@ Les réglages sont dans `~/.config/synkeus/config.toml` (Linux), `%APPDATA%\Synk
 
 ### Particularités selon le système
 
-- **macOS** : autorisez Synkeus dans *Réglages Système → Confidentialité et sécurité*, sous *Enregistrement de l'écran* et sous *Accessibilité*.
+- **macOS** : pour être contrôlé, SynKeus a besoin de deux autorisations, *Enregistrement de l'écran* et *Accessibilité* ; l'onglet **Réglages** montre celles qui manquent et ouvre la bonne page. L'application n'étant pas signée par un éditeur reconnu, macOS les redemande après une mise à jour : retirez alors SynKeus de la liste (−), puis ajoutez-le de nouveau.
+- **Raccourcis entre Mac et PC** : depuis un Mac, Commande devient Ctrl sur un PC (⌘C copie) ; depuis un PC, Ctrl (gauche) devient Commande sur un Mac, et la touche Windows devient Ctrl. Option sert à écrire les caractères du Mac (@, {, €…) et devient Alt avec les autres touches.
 - **Linux, Wayland** : la capture passe par le portail du bureau, qui demande une autorisation. Le contrôle sans surveillance est donc limité. Sous X11, tout fonctionne directement.
-- **Windows** : les fenêtres lancées en administrateur et l'écran de verrouillage ne sont contrôlables qu'avec le service système.
+- **Windows** : les fenêtres lancées en administrateur, les demandes d'autorisation (UAC), l'écran de verrouillage et Ctrl+Alt+Suppr demandent le service système. Sans lui, l'image se fige pendant une demande d'autorisation, puis reprend.
 - **Vidéo** : le contrôleur annonce s'il sait décoder le H.264. Sous Linux, WebKitGTK s'appuie sur GStreamer : sans greffon H.264 (`gstreamer1.0-libav` ou `gstreamer1.0-plugins-bad` avec OpenH264), l'hôte envoie du JPEG.
 
 ## Sécurité

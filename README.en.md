@@ -35,18 +35,16 @@ The interface, the scripts and the code comments are in French only for now.
 | Controlled computer | Linux X11 | Linux Wayland | Windows | macOS |
 |---|---|---|---|---|
 | Remote control | ✅ | ⚠️ once the desktop allows it | ✅ | ✅ once authorised |
-| Cursors (remote computer and controllers) | ✅ | ❌ | ✅ | ❌ not yet |
-| Several controllers at once | ✅ | ⚠️ no cursors | ⚠️ untested | ⚠️ no cursors |
-| System service | ✅ | ❌ | ⚠️ untested | ⚠️ untested |
+| Cursors (remote computer and controllers) | ✅ | ❌ | ✅ | ✅ MACTEST |
+| Several controllers at once | ✅ | ⚠️ no cursors | ✅ | ✅ MACTEST |
+| Ctrl+Alt+Del | — | — | ✅ with the system service | — |
+| System service | ✅ | ❌ | ✅ | ✅ MACTEST |
 
 ## Roadmap
 
 The essentials are in place. Still to be completed:
 
-- [ ] **Windows and macOS**: test the system service in real conditions, and several controllers at once on Windows
-- [ ] **Windows**: send Ctrl+Alt+Del to the controlled computer (the web client has a button, but Windows reserves this combination and ignores simulated keystrokes)
-- [ ] **macOS**: show the remote computer's cursor and the controllers' cursors
-- [ ] **Signed installers** for Windows and macOS, with no warning when opened
+MACROAD- [ ] **Signed installers** for Windows and macOS, with no warning when opened
 - [ ] **English interface**: application, dashboard and installation script
 - [ ] **Android client, controller**: control a computer from a phone or tablet, with touch gestures and an on-screen keyboard
 - [ ] **Android client, host**: share the device's screen and let it be controlled, once authorised (screen capture and accessibility service)
@@ -69,7 +67,7 @@ The installers and the relay server for each version are on the [releases page](
 | Windows 10/11 | `…-setup.exe` or `.msi` | `synkeus-server-…-windows-msvc.zip` |
 | macOS (Apple Silicon and Intel) | `.dmg` | `synkeus-server-…-apple-darwin.tar.gz` |
 
-The installers are not signed by a recognised publisher. On Windows, SmartScreen may ask for confirmation (*More info* → *Run anyway*). On macOS, open the application the first time with right-click → *Open*. On Linux, the system service requires the `.deb` or `.rpm` package rather than the AppImage.
+The installers are not signed by a recognised publisher. On Windows, SmartScreen may ask for confirmation (*More info* → *Run anyway*). On macOS, the application is blocked the first time: allow it in *System Settings → Privacy & Security → Open Anyway*. On Linux, the system service requires the `.deb` or `.rpm` package rather than the AppImage.
 
 ## How it works
 
@@ -144,9 +142,10 @@ See the [guide](docs/guide.en.md#2-install-a-client-linux) to install and config
 
 ### System notes
 
-- **macOS**: authorise Synkeus in *System Settings → Privacy & Security*, under *Screen Recording* and *Accessibility*.
+- **macOS**: to be controlled, SynKeus needs two permissions, *Screen Recording* and *Accessibility*; the ***Réglages*** (settings) tab shows the missing ones and opens the right page. As the application is not signed by a recognised publisher, macOS asks for them again after an update: remove SynKeus from the list (−), then add it again. Uninstall the system service from the application before deleting it.
+- **Shortcuts between Mac and PC**: from a Mac, Command becomes Ctrl on a PC (⌘C copies); from a PC, the left Ctrl becomes Command on a Mac, and the Windows key becomes Ctrl. Option types the Mac's characters (@, {, €…) and becomes Alt with the other keys.
 - **Linux, Wayland**: capture goes through the desktop portal, which asks for permission; unattended control is therefore limited. Under X11, everything works directly.
-- **Windows**: windows started as administrator and the lock screen can only be controlled with the system service.
+- **Windows**: windows started as administrator, permission prompts (UAC), the lock screen and Ctrl+Alt+Del require the system service. Without it, the image freezes during a permission prompt, then resumes.
 - **Video**: on Linux, H.264 decoding relies on GStreamer (`gstreamer1.0-libav`); without it, the host sends JPEG.
 
 Settings are in `~/.config/synkeus/config.toml` (Linux), `%APPDATA%\Synkeus\Synkeus\config\config.toml` (Windows) or `~/Library/Application Support/org.Synkeus.Synkeus/config.toml` (macOS).

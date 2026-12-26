@@ -381,11 +381,15 @@ mod imp {
         // Déconseillé depuis macOS 14 au profit d'une capture qui contient
         // le curseur ; ici, il est transmis à part.
         #[allow(deprecated)]
-        let cursor = NSCursor::currentSystemCursor()?;
+        let Some(cursor) = NSCursor::currentSystemCursor() else {
+            tracing::debug!("macOS ne donne pas le curseur actuel");
+            return None;
+        };
         let image = cursor.image();
         let (size, hot) = (image.size(), cursor.hotSpot());
         let (w, h) = ((size.width * scale).round(), (size.height * scale).round());
         if !(1.0..=f64::from(super::MAX_SIDE)).contains(&w) || !(1.0..=f64::from(super::MAX_SIDE)).contains(&h) {
+            tracing::debug!("curseur de taille imprévue : {w} × {h}");
             return None;
         }
         let rect = NSRect::new(NSPoint::ZERO, NSSize::new(w, h));

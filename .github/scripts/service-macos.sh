@@ -25,13 +25,14 @@ wait_for() { # secondes, commande…
   done
   return 1
 }
-connected() { grep -q '"status": "connected"' "$status"; }
+connected() { grep -qs '"status": "connected"' "$status"; }
 agent_loaded() { launchctl print "gui/$(id -u)/org.synkeus.agent" > /dev/null 2>&1; }
 agent_gone() { ! agent_loaded; }
 
 (cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --debug --bundles app,dmg)
 check "image disque construite" test -n "$(ls target/debug/bundle/dmg/*.dmg)"
-volume=$(hdiutil attach -nobrowse target/debug/bundle/dmg/*.dmg | sed -n 's|.*\(/Volumes/.*\)|\1|p')
+# « Y » : accepter la licence, comme le ferait une personne.
+volume=$(yes | hdiutil attach -nobrowse target/debug/bundle/dmg/*.dmg | sed -n 's|.*\(/Volumes/.*\)|\1|p')
 cp -R "$volume/Synkeus.app" /Applications/
 hdiutil detach "$volume" > /dev/null
 check "signature" codesign --verify --deep "$app"

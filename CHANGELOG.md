@@ -1,5 +1,30 @@
 # Journal des versions
 
+## 0.10.0 — à venir
+
+Compatible avec les 0.3.x à 0.9.0 (même protocole) : clients et serveur peuvent être mis à jour séparément. Mettez à jour le serveur pour profiter du clavier amélioré dans le client web.
+
+**Windows et macOS**
+
+- **Souris et clavier refaits** avec les fonctions du système : pointeur juste sur plusieurs écrans et avec un affichage agrandi (125 %, 150 %…), accents et caractères AltGr (@, {, €…) quelle que soit la disposition du clavier distant, touche tenue enfoncée répétée (effacer, flèches).
+- **Raccourcis entre Mac et PC** : Commande devient Ctrl sur un PC, Ctrl devient Commande sur un Mac.
+- **L'écran distant revient tout seul** après une demande d'autorisation (UAC), un verrouillage ou une mise en veille ; la capture s'arrêtait définitivement.
+
+**Windows**
+
+- **Ctrl+Alt+Suppr** : un bouton de l'application et du client web l'envoie à l'ordinateur contrôlé, si le service système y est installé.
+- **Les installateurs s'occupent du service système** : arrêté puis relancé lors d'une mise à jour, retiré avec l'application.
+- Les flèches des contrôleurs s'affichent aussi avec le service système, et sur tous les écrans.
+- Relancer SynKeus montre la fenêtre déjà ouverte, au lieu d'ouvrir une seconde application qui prenait le numéro de la première.
+
+**macOS**
+
+- **Curseur de l'ordinateur distant et flèches des contrôleurs**, comme sous Linux et Windows.
+- **Frappe au clavier** : elle pouvait fermer l'application sur le Mac contrôlé.
+- **Autorisations** : l'onglet Réglages montre celles qui manquent et ouvre la bonne page de Réglages Système.
+- **Service système** : actif dès l'installation, il publie son état, reçoit les fichiers (dans les Téléchargements de la personne connectée) et suit la session affichée quand plusieurs sont ouvertes.
+- L'icône du Dock rouvre la fenêtre cachée ; l'application reste joignable quand sa fenêtre est cachée.
+
 ## 0.9.0 — 2026-12-24
 
 Compatible avec les 0.3.x à 0.8.2 (même protocole) : clients et serveur peuvent être mis à jour séparément. Les versions précédentes ne sont plus proposées au téléchargement.

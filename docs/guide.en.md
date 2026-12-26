@@ -109,7 +109,7 @@ On the computer to be controlled, in the ***Réglages*** (settings) tab:
 1. Under ***Accès à cet appareil*** (access to this device), choose ***Sans surveillance*** (unattended), enter an **access password** (at least 8 characters), then click ***Enregistrer le mode d'accès*** (save the access mode).
 2. Under ***Service***, install one of these:
    - ***Service de session*** (session service): SynKeus starts with your session, without administrator rights;
-   - ***Service système*** (system service): the computer can be reached as soon as it is on, even before anyone logs in. It has its own number, shown on the home screen. It requires administrator rights, a `.deb` or `.rpm` installation, and X11.
+   - ***Service système*** (system service): the computer can be reached as soon as it is on, even before anyone logs in. It has its own number, shown on the home screen. It requires administrator rights and, on Linux, a `.deb` or `.rpm` installation and X11; on macOS, the application must be in the *Applications* folder.
 
 To connect to it, open ***Mot de passe d'accès*** (access password) below the number, in ***Aider quelqu'un***, and enter that password.
 
@@ -128,3 +128,5 @@ To connect to it, open ***Mot de passe d'accès*** (access password) below the n
 | Let's Encrypt fails | The domain name points to this server, and port 80 is open |
 | The certificate's fingerprint has changed | If you did not change the server's certificate, do not connect |
 | Remote Linux screen black or missing | Wayland session: open an X11 session |
+| Remote Mac: only the wallpaper is visible, or the mouse does not respond | The macOS permissions, in the Mac's ***Réglages*** tab; after an update, remove SynKeus from the list and add it again |
+| Remote Windows: the image freezes on a permission prompt, or Ctrl+Alt+Del is refused | Install the ***Service système*** (system service) on that computer |
