@@ -23,6 +23,7 @@ Compatible avec les 0.3.x à 0.9.0 (même protocole) : clients et serveur peuven
 - **Frappe au clavier** : elle pouvait fermer l'application sur le Mac contrôlé.
 - **Autorisations** : l'onglet Réglages montre celles qui manquent et ouvre la bonne page de Réglages Système.
 - **Service système** (pas encore testé sur un vrai Mac) : actif dès l'installation, il publie son état, reçoit les fichiers (dans les Téléchargements de la personne connectée) et suit la session affichée quand plusieurs sont ouvertes.
+- **SynKeus s'ouvre aussi quand son service système tourne** : macOS le croyait déjà lancé et n'affichait rien.
 - L'icône du Dock rouvre la fenêtre cachée ; l'application reste joignable quand sa fenêtre est cachée.
 
 ## 0.9.0 — 2026-12-24
