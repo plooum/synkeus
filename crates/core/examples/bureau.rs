@@ -132,6 +132,64 @@ impl Test {
         }
     }
 
+    /// Un second contrôleur : chacun a sa flèche sur l'écran de l'hôte (qui est
+    /// ce programme), à l'endroit qu'il montre.
+    fn arrows(
+        &mut self,
+        base: &std::path::Path,
+        setup: &dyn Fn(&Core) -> anyhow::Result<()>,
+        host: &str,
+        password: &str,
+    ) -> anyhow::Result<()> {
+        let (tx, rx) = mpsc::channel();
+        let second = Core::start(base.join("second"), move |e| drop(tx.send(e)), |_| {})?;
+        setup(&second)?;
+        loop {
+            match rx.recv_timeout(Duration::from_secs(20))? {
+                Event::CertificateUntrusted { fingerprint, .. } => second.trust_certificate(&fingerprint)?,
+                Event::Registered { .. } => second.request_session(host, Some(password.into())),
+                Event::SessionStarted { .. } => break,
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        let monitors = xcap::Monitor::all()?;
+        let (w, h) = (monitors[0].width()? as f32, monitors[0].height()? as f32);
+        let targets = [(0.25f32, 0.3f32), (0.7, 0.6)];
+        for (core, (x, y)) in [&self.viewer, &second].into_iter().zip(targets) {
+            core.send_input(PeerMsg::MouseMove { x, y });
+        }
+        std::thread::sleep(Duration::from_millis(1000));
+        let mut windows = Vec::new();
+        for win in xcap::Window::all()? {
+            if win.pid().is_ok_and(|p| p == std::process::id()) {
+                let rect = (win.x()?, win.y()?, win.width()? as i32, win.height()? as i32);
+                windows.push(rect);
+            }
+        }
+        for (x, y) in targets {
+            let (px, py) = ((x * w) as i32, (y * h) as i32);
+            // La pointe est dans la fenêtre de la flèche.
+            let shown = windows
+                .iter()
+                .any(|(wx, wy, ww, wh)| (wx - 2..=wx + ww).contains(&px) && (wy - 2..=wy + wh).contains(&py));
+            self.check(
+                "flèche",
+                shown,
+                format!("attendue en ({px}, {py}), fenêtres {windows:?}"),
+            );
+        }
+        second.end_session();
+        // Une flèche disparaît avec son contrôleur, l'autre après 3 s.
+        std::thread::sleep(Duration::from_secs(5));
+        let left = xcap::Window::all()?
+            .iter()
+            .filter(|w| w.pid().is_ok_and(|p| p == std::process::id()))
+            .count();
+        self.check("flèches cachées ensuite", left == 0, format!("{left} fenêtre(s)"));
+        Ok(())
+    }
+
     fn typing(&mut self) {
         let file = std::env::temp_dir().join("synkeus-bureau.txt");
         std::fs::write(&file, "").expect("fichier d'essai");
@@ -303,7 +361,7 @@ fn run() -> anyhow::Result<bool> {
         matches!(e, Event::Registered { .. }).then_some(())
     });
     anyhow::ensure!(registered.is_some(), "contrôleur non inscrit");
-    t.viewer.request_session(&id, Some(password));
+    t.viewer.request_session(&id, Some(password.clone()));
     let screen = t.event("écran", 20, |e| match e {
         Event::ScreenInfo { width, height, os } => Some((*width, *height, os.clone())),
         _ => None,
@@ -311,17 +369,22 @@ fn run() -> anyhow::Result<bool> {
     anyhow::ensure!(screen.is_some(), "pas de session, ou pas d'image");
     println!("écran : {screen:?}");
 
+    std::thread::sleep(Duration::from_secs(3));
+    let received = t.snapshot("bureau");
+    // Un écran tout noir trahit une capture qui échoue sans le dire.
+    let lit = received.is_some_and(|i| i.pixels().any(|p| p.0.iter().any(|c| *c > 40)));
+    t.check("image", lit, "première image".into());
+    // Le premier mouvement fait apparaître le curseur, s'il n'y a pas de souris.
+    t.viewer.send_input(PeerMsg::MouseMove { x: 0.4, y: 0.4 });
     let shape = t.event("forme du curseur", 10, |e| match e {
         Event::CursorShape { width, height, .. } => Some((*width, *height)),
         _ => None,
     });
     t.check("forme du curseur", shape.is_some(), format!("{shape:?}"));
-    std::thread::sleep(Duration::from_secs(2));
-    let received = t.snapshot("bureau");
-    // Un écran tout noir trahit une capture qui échoue sans le dire.
-    let lit = received.is_some_and(|i| i.pixels().any(|p| p.0.iter().any(|c| *c > 40)));
-    t.check("image", lit, "première image".into());
     t.pointer();
+    if !service && (MAC || cfg!(windows)) {
+        t.arrows(&base, &setup, &id, &password)?;
+    }
     if MAC || cfg!(windows) {
         t.typing();
     }

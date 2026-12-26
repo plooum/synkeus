@@ -15,7 +15,7 @@ env:
 
 jobs:
   windows:
-    name: Windows
+    name: Windows, application
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -35,20 +35,43 @@ jobs:
           mkdir -p relais && cd relais
           ../target/debug/synkeus-server.exe --listen 127.0.0.1:8443 > serveur.log 2>&1 &
           sleep 5; cat serveur.log
-      - name: Application (contrôle du bureau courant)
+      - name: Contrôle du bureau courant
         run: target/debug/examples/bureau.exe 127.0.0.1:8443
-      - name: Installateurs
-        if: ${{ !cancelled() }}
-        working-directory: crates/client
-        run: npx --yes @tauri-apps/cli@2 build --ci --debug
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: images-windows
+          path: images
+          if-no-files-found: ignore
+
+  windows-service:
+    name: Windows, installateurs et service
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilation
+        run: |
+          cargo build --locked -p synkeus-server
+          cargo build --locked -p synkeus-core --example bureau
+          cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --debug
+      - name: Serveur relais
+        run: |
+          mkdir -p relais && cd relais
+          ../target/debug/synkeus-server.exe --listen 127.0.0.1:8443 > serveur.log 2>&1 &
+          sleep 5; cat serveur.log
       - name: Installateurs et service système
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: .github/scripts/service-windows.ps1
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: images-windows
+          name: images-windows-service
           path: images
           if-no-files-found: ignore
 
