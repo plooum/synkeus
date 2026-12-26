@@ -75,7 +75,7 @@ jobs:
       - run: node --test crates/client/tests/*.mjs
 
   bureau:
-    name: Bureaux réels
+    name: Bureau réel
     if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/bureau.yml
 

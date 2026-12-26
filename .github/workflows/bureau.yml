@@ -1,7 +1,7 @@
-# Essais sur de vrais bureaux Windows et macOS : injection, capture, curseur,
-# installateurs et service système. Longs (tout est compilé) : à la demande,
-# en lançant le workflow CI à la main.
-name: Bureaux réels
+# Essais sur un vrai bureau Windows : injection, capture, curseur, installateurs
+# et service système. Longs (tout est compilé) : à la demande, en lançant le
+# workflow CI à la main. (Pour macOS : même chose dans ci-macos.yml.)
+name: Bureau Windows
 
 on:
   workflow_call:
@@ -72,35 +72,5 @@ jobs:
         if: always()
         with:
           name: images-windows-service
-          path: images
-          if-no-files-found: ignore
-
-  macos:
-    name: macOS
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Compilation
-        run: |
-          cargo test -p synkeus-system --locked
-          cargo build --locked -p synkeus-server
-          cargo build --locked -p synkeus-core --example bureau
-      - name: Serveur relais
-        run: |
-          mkdir -p relais && cd relais
-          ../target/debug/synkeus-server --listen 127.0.0.1:8443 > serveur.log 2>&1 &
-          sleep 5; cat serveur.log
-      - name: Application (contrôle du bureau courant)
-        run: target/debug/examples/bureau 127.0.0.1:8443
-      - name: Installateur et service système
-        if: ${{ !cancelled() }}
-        run: .github/scripts/service-macos.sh
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: images-macos
           path: images
           if-no-files-found: ignore
