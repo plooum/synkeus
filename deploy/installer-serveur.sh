@@ -4,7 +4,7 @@
 #
 #   curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/installer-serveur.sh
 #   sudo sh installer-serveur.sh            # dernière version publiée
-#   sudo sh installer-serveur.sh 0.9.0      # version précise
+#   sudo sh installer-serveur.sh 0.10.0      # version précise
 #
 # Le script télécharge le binaire statique de la release GitHub, vérifie sa
 # somme SHA-256, crée le compte « synkeus », la configuration (mots de passe
@@ -194,7 +194,7 @@ download() {
     version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
       | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1)
   fi
-  [ -n "$version" ] || die "dernière version introuvable ; indiquez-la : sudo sh installer-serveur.sh 0.9.0"
+  [ -n "$version" ] || die "dernière version introuvable ; indiquez-la : sudo sh installer-serveur.sh 0.10.0"
   name=synkeus-server-$version-$arch-unknown-linux-musl
   base=https://github.com/$REPO/releases/download/v$version
   step "Téléchargement du serveur $version et vérification SHA-256"

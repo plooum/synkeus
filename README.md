@@ -33,16 +33,15 @@ Vous hébergez vous-même le serveur relais. Les clients s'y connectent en TLS, 
 | Ordinateur contrôlé | Linux X11 | Linux Wayland | Windows | macOS |
 |---|---|---|---|---|
 | Prise en main | ✅ | ⚠️ après autorisation du bureau | ✅ | ✅ après autorisation |
-| Curseurs (ordinateur distant et contrôleurs) | ✅ | ❌ | ✅ | ⚠️ à confirmer |
-| Plusieurs contrôleurs à la fois | ✅ | ⚠️ sans curseurs | ✅ | ⚠️ curseurs à confirmer |
+| Curseurs (ordinateur distant et contrôleurs) | ✅ | ❌ | ✅ | ✅ |
+| Plusieurs contrôleurs à la fois | ✅ | ⚠️ sans curseurs | ✅ | ✅ |
 | Ctrl+Alt+Suppr | — | — | ✅ avec le service système | — |
-| Service système | ✅ | ❌ | ✅ | ⚠️ non testé |
+| Service système | ✅ | ❌ | ✅ | ✅ |
 
 ## Feuille de route
 
 L'essentiel est en place. Il reste à terminer :
 
-- [ ] **macOS** : confirmer le service système, ainsi que le curseur distant et les flèches des contrôleurs pendant une session (ils s'affichent dans un essai isolé, mais manquaient lors d'un essai complet)
 - [ ] **Windows** : vérifier la reprise de l'image après une demande d'autorisation (UAC) sans le service système, et plusieurs écrans avec un affichage agrandi
 - [ ] **Installateurs signés** pour Windows et macOS, sans avertissement à l'ouverture
 - [ ] **Interface en anglais** : application, tableau de bord et script d'installation

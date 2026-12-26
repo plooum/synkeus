@@ -35,16 +35,15 @@ The interface, the scripts and the code comments are in French only for now.
 | Controlled computer | Linux X11 | Linux Wayland | Windows | macOS |
 |---|---|---|---|---|
 | Remote control | ✅ | ⚠️ once the desktop allows it | ✅ | ✅ once authorised |
-| Cursors (remote computer and controllers) | ✅ | ❌ | ✅ | ⚠️ to be confirmed |
-| Several controllers at once | ✅ | ⚠️ no cursors | ✅ | ⚠️ cursors to be confirmed |
+| Cursors (remote computer and controllers) | ✅ | ❌ | ✅ | ✅ |
+| Several controllers at once | ✅ | ⚠️ no cursors | ✅ | ✅ |
 | Ctrl+Alt+Del | — | — | ✅ with the system service | — |
-| System service | ✅ | ❌ | ✅ | ⚠️ untested |
+| System service | ✅ | ❌ | ✅ | ✅ |
 
 ## Roadmap
 
 The essentials are in place. Still to be completed:
 
-- [ ] **macOS**: confirm the system service, and the remote cursor and controllers' arrows during a session (they appear in an isolated test, but were missing in a full one)
 - [ ] **Windows**: check that the image resumes after a permission prompt (UAC) without the system service, and several screens with display scaling
 - [ ] **Signed installers** for Windows and macOS, with no warning when opened
 - [ ] **English interface**: application, dashboard and installation script
