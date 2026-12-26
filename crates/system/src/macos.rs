@@ -51,8 +51,11 @@ define_class!(
     unsafe impl NSObjectProtocol for Headless {}
 
     unsafe impl NSApplicationDelegate for Headless {
-        #[unsafe(method(applicationWillFinishLaunching:))]
-        fn will_finish_launching(&self, _: &NSNotification) {
+        /// Demandé plus tôt, c'est sans effet pour un programme qui, comme le
+        /// service, vient d'un paquet d'application : macOS l'affiche dans le
+        /// Dock à la fin de son lancement.
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn did_finish_launching(&self, _: &NSNotification) {
             hide_from_dock(self.mtm());
         }
 
@@ -69,7 +72,10 @@ define_class!(
 
 /// Ni icône dans le Dock, ni barre des menus.
 fn hide_from_dock(mtm: MainThreadMarker) {
-    NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    let app = NSApplication::sharedApplication(mtm);
+    if !app.setActivationPolicy(NSApplicationActivationPolicy::Accessory) {
+        tracing::warn!("macOS refuse de retirer ce programme du Dock");
+    }
 }
 
 /// Demande à l'application, déjà lancée, de montrer sa fenêtre.

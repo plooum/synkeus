@@ -57,12 +57,17 @@ id=$(sed -n 's/.*"id": "\([0-9]*\)".*/\1/p' "$status")
 # quand même montrer sa fenêtre, et une seule.
 windows() { ps axww -o command= | grep -cx "$exe"; }
 one_window() { [ "$(windows)" -eq 1 ]; }
+agent_hidden() { # absent du Dock
+  lsappinfo list | grep "pid = $(pgrep -f "$exe --agent" | head -1) " | grep 'type="UIElement"'
+}
+check "service absent du Dock" agent_hidden
 open "$app"
 check "application lancée" wait_for 30 one_window
 sleep 5
 open "$app"
 sleep 5
 check "une seule application" one_window
+check "service toujours absent du Dock" agent_hidden
 ps axww -o pid=,command= | grep "[S]ynkeus.app"
 lsappinfo list | grep -i -A6 synkeus | grep -i "synkeus\|type="
 SYNKEUS_BUREAU_IMAGES="$SYNKEUS_BUREAU_IMAGES/service" "$bureau" "$server" "$id" motdepasse-test
