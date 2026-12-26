@@ -40,9 +40,13 @@ jobs:
   # Injection, capture, curseur, application et service système sur le bureau
   # de la machine. À la demande : lancer ce workflow à la main.
   bureau:
-    name: Bureau réel (macOS)
+    name: Bureau réel (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       SYNKEUS_BUREAU_IMAGES: ${{ github.workspace }}/images
@@ -73,6 +77,6 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: images-macos
+          name: images-${{ matrix.os }}
           path: images
           if-no-files-found: ignore
