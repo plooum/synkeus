@@ -65,6 +65,12 @@ define_class!(
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_handle_reopen(&self, _: &NSApplication, _: bool) -> bool {
             open_application();
+            // En l'« ouvrant », macOS a remis le service dans le Dock.
+            hide_from_dock(self.mtm());
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(1));
+                on_main_later(hide_from_dock);
+            });
             false
         }
     }
@@ -73,9 +79,14 @@ define_class!(
 /// Ni icône dans le Dock, ni barre des menus.
 fn hide_from_dock(mtm: MainThreadMarker) {
     let app = NSApplication::sharedApplication(mtm);
-    if !app.setActivationPolicy(NSApplicationActivationPolicy::Accessory) {
-        tracing::warn!("macOS refuse de retirer ce programme du Dock");
-    }
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    // AppKit ignore la demande s'il croit la chose déjà faite, alors que
+    // macOS a pu changer ce programme de catégorie de son côté.
+    let this = ProcessSerialNumber { high: 0, low: 2 };
+    // SAFETY : `this` désigne le processus courant (kCurrentProcess), vers
+    // kProcessTransformToUIElementApplication.
+    let status = unsafe { TransformProcessType(&this, 4) };
+    tracing::debug!("retrait du Dock : {status}");
 }
 
 /// Demande à l'application, déjà lancée, de montrer sa fenêtre.
@@ -233,6 +244,13 @@ pub fn draw(width: usize, height: usize, paint: impl FnOnce()) -> Option<(Retain
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const AnyObject) -> u8;
+    fn TransformProcessType(process: *const ProcessSerialNumber, state: u32) -> i32;
+}
+
+#[repr(C)]
+struct ProcessSerialNumber {
+    high: u32,
+    low: u32,
 }
 
 /// Autorisation « Accessibilité » (souris et clavier). `ask` : si elle

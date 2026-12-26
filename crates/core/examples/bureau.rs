@@ -36,6 +36,8 @@ struct Test {
     image: Image,
     images: Option<PathBuf>,
     /// Erreurs signalées par l'hôte.
+    /// Dernière forme de curseur reçue.
+    shape: Option<(u32, u32)>,
     errors: Vec<String>,
     failures: Vec<String>,
 }
@@ -45,6 +47,7 @@ impl Test {
         let deadline = Instant::now() + Duration::from_secs(secs);
         while let Ok(e) = self.rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             match &e {
+                Event::CursorShape { width, height, .. } => self.shape = Some((*width, *height)),
                 Event::CertificateUntrusted { fingerprint, .. } => {
                     self.viewer.trust_certificate(fingerprint).expect("certificat");
                 }
@@ -375,6 +378,7 @@ fn run() -> anyhow::Result<bool> {
         rx,
         image,
         images: std::env::var_os("SYNKEUS_BUREAU_IMAGES").map(PathBuf::from),
+        shape: None,
         errors: Vec::new(),
         failures: Vec::new(),
     };
@@ -397,9 +401,12 @@ fn run() -> anyhow::Result<bool> {
     t.check("image", lit, "première image".into());
     // Le premier mouvement fait apparaître le curseur, s'il n'y a pas de souris.
     t.viewer.send_input(PeerMsg::MouseMove { x: 0.4, y: 0.4 });
-    let shape = t.event("forme du curseur", 10, |e| match e {
-        Event::CursorShape { width, height, .. } => Some((*width, *height)),
-        _ => None,
+    // Envoyée une fois par forme, parfois avant même la taille de l'écran.
+    let shape = t.shape.or_else(|| {
+        t.event("forme du curseur", 10, |e| match e {
+            Event::CursorShape { width, height, .. } => Some((*width, *height)),
+            _ => None,
+        })
     });
     t.check("forme du curseur", shape.is_some(), format!("{shape:?}"));
     t.pointer();
