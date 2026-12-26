@@ -53,9 +53,18 @@ cat "$status"
 echo
 id=$(sed -n 's/.*"id": "\([0-9]*\)".*/\1/p' "$status")
 
+# Le service tourne sous la même identité que l'application : l'ouvrir doit
+# quand même montrer sa fenêtre, et une seule.
+windows() { ps axww -o command= | grep -cx "$exe"; }
+one_window() { [ "$(windows)" -eq 1 ]; }
 open "$app"
-sleep 8
-check "application lancée" pgrep -f "$exe\$"
+check "application lancée" wait_for 30 one_window
+sleep 5
+open "$app"
+sleep 5
+check "une seule application" one_window
+ps axww -o pid=,command= | grep "[S]ynkeus.app"
+lsappinfo list | grep -i -A6 synkeus | grep -i "synkeus\|type="
 SYNKEUS_BUREAU_IMAGES="$SYNKEUS_BUREAU_IMAGES/service" "$bureau" "$server" "$id" motdepasse-test
 check "contrôle par le service" test $? -eq 0
 cat "$status"

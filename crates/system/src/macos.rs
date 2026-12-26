@@ -5,15 +5,20 @@ use std::time::Duration;
 
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{AnyThread, MainThreadMarker};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBitmapImageRep, NSDeviceRGBColorSpace,
+    NSGraphicsContext, NSRunningApplication,
 };
 use objc2_core_graphics::{
     CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess, CGSessionCopyCurrentDictionary,
+    CGWindowListCopyWindowInfo, CGWindowListOption,
 };
-use objc2_foundation::{NSActivityOptions, NSDictionary, NSNumber, NSProcessInfo, NSString, ns_string};
+use objc2_foundation::{
+    NSActivityOptions, NSArray, NSBundle, NSDictionary, NSDistributedNotificationCenter, NSNotification, NSNumber,
+    NSObject, NSProcessInfo, NSString, ns_string,
+};
 
 /// Exécute `work` sur le fil principal et en attend le résultat ; `None` si
 /// le fil principal ne répond pas (programme sans boucle d'événements).
@@ -35,6 +40,120 @@ pub fn on_main_later(work: impl FnOnce(MainThreadMarker) + Send + 'static) {
     });
 }
 
+define_class!(
+    // SAFETY : NSObject n'impose rien à ses sous-classes, et celle-ci
+    // n'implémente pas `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SynkeusSansFenetre"]
+    struct Headless;
+
+    unsafe impl NSObjectProtocol for Headless {}
+
+    unsafe impl NSApplicationDelegate for Headless {
+        #[unsafe(method(applicationWillFinishLaunching:))]
+        fn will_finish_launching(&self, _: &NSNotification) {
+            hide_from_dock(self.mtm());
+        }
+
+        /// Le service système et l'application sont le même paquet : quand on
+        /// ouvre SynKeus alors que seul le service tourne, macOS le croit déjà
+        /// lancé et s'adresse au service. C'est à lui d'ouvrir l'application.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_handle_reopen(&self, _: &NSApplication, _: bool) -> bool {
+            open_application();
+            false
+        }
+    }
+);
+
+/// Ni icône dans le Dock, ni barre des menus.
+fn hide_from_dock(mtm: MainThreadMarker) {
+    NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+}
+
+/// Demande à l'application, déjà lancée, de montrer sa fenêtre.
+const SHOW: &str = "org.synkeus.client.afficher";
+
+/// Montre l'application, ou la lance si elle ne l'est pas.
+fn open_application() {
+    let bundle = NSBundle::mainBundle();
+    let Some(id) = bundle.bundleIdentifier() else {
+        return;
+    };
+    let running = NSRunningApplication::runningApplicationsWithBundleIdentifier(&id)
+        .iter()
+        .any(|a| {
+            a.processIdentifier() != std::process::id().cast_signed()
+                && a.activationPolicy() == NSApplicationActivationPolicy::Regular
+        });
+    if running {
+        // SAFETY : notification sans données.
+        unsafe {
+            NSDistributedNotificationCenter::defaultCenter().postNotificationName_object_userInfo_deliverImmediately(
+                &NSString::from_str(SHOW),
+                None,
+                None,
+                true,
+            );
+        }
+        return;
+    }
+    // `-n` : une instance de plus, à côté du service.
+    let path = bundle.bundlePath().to_string();
+    match std::process::Command::new("/usr/bin/open").args(["-n", &path]).spawn() {
+        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        Err(e) => tracing::warn!("ouverture de l'application : {e}"),
+    }
+}
+
+/// Appelle `show` quand le service système demande de montrer l'application.
+pub fn on_show_request(show: impl Fn() + 'static) {
+    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| show());
+    // SAFETY : sans file précisée, le bloc est appelé par le fil principal,
+    // celui des notifications entre programmes.
+    let observer = unsafe {
+        NSDistributedNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(&NSString::from_str(SHOW)),
+            None,
+            None,
+            &block,
+        )
+    };
+    // Pour toute la vie du processus.
+    std::mem::forget(observer);
+}
+
+/// Place et taille des fenêtres de ce processus à l'écran, selon le système.
+/// Pour les essais.
+pub fn own_windows() -> Vec<(i32, i32, i32, i32)> {
+    let Some(list) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else {
+        return Vec::new();
+    };
+    // SAFETY : un CFArray est un NSArray ; celui-ci contient des dictionnaires
+    // dont les clés sont des chaînes.
+    let list: &NSArray<NSDictionary<NSString, AnyObject>> = unsafe { &*(&raw const *list).cast() };
+    let number = |d: &NSDictionary<NSString, AnyObject>, key: &str| {
+        d.objectForKey(&NSString::from_str(key))
+            .and_then(|v| v.downcast::<NSNumber>().ok())
+            .map(|v| v.intValue())
+    };
+    list.iter()
+        .filter(|w| number(w, "kCGWindowOwnerPID") == Some(std::process::id().cast_signed()))
+        .filter_map(|w| {
+            let bounds = w.objectForKey(ns_string!("kCGWindowBounds"))?;
+            // SAFETY : documenté comme un dictionnaire aux clés de texte.
+            let b: &NSDictionary<NSString, AnyObject> = unsafe { &*Retained::as_ptr(&bounds).cast() };
+            Some((
+                number(b, "X")?,
+                number(b, "Y")?,
+                number(b, "Width")?,
+                number(b, "Height")?,
+            ))
+        })
+        .collect()
+}
+
 /// Exécute `work` dans un autre fil pendant que le fil principal traite les
 /// événements d'AppKit ; le processus s'arrête à la fin de `work`.
 pub fn run_with_main_loop(work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
@@ -42,8 +161,11 @@ pub fn run_with_main_loop(work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
         return work();
     };
     let app = NSApplication::sharedApplication(mtm);
-    // Ni icône dans le Dock, ni barre des menus.
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    hide_from_dock(mtm);
+    // SAFETY : signature de `init` de NSObject.
+    let delegate: Retained<Headless> = unsafe { msg_send![Headless::alloc(mtm), init] };
+    // L'application ne retient pas son délégué : il vit autant que `app.run`.
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     std::thread::Builder::new()
         .name("synkeus-principal".into())
         .spawn(move || {

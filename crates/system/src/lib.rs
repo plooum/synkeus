@@ -23,7 +23,7 @@ pub mod marker;
 pub mod session;
 
 #[cfg(target_os = "macos")]
-mod macos;
+pub mod macos;
 #[cfg(windows)]
 mod windows;
 

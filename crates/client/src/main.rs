@@ -465,7 +465,8 @@ fn main() {
     // Une seule SynKeus par session : relancée, elle montre sa fenêtre. Deux
     // auraient le même numéro et se le disputeraient auprès du serveur. Avec
     // un dossier de configuration à part, c'est un autre appareil. (macOS
-    // réactive de lui-même une application déjà lancée.)
+    // réactive de lui-même une application déjà lancée ; plus bas,
+    // `on_show_request` pour le cas où il s'adresse au service système.)
     #[cfg(windows)]
     let builder = if std::env::var_os("SYNKEUS_CONFIG_DIR").is_none() {
         builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -564,6 +565,11 @@ fn main() {
                 .min_inner_size(760.0, 560.0)
                 .visible(!start_hidden)
                 .build()?;
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                synkeus_system::macos::on_show_request(move || show_window(&handle));
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

@@ -211,25 +211,6 @@ impl Arrow {
     }
 }
 
-pub fn diagnostic() -> Result<String, String> {
-    let arrows = crate::macos::on_main(|_| {
-        ARROWS.with_borrow(|a| {
-            a.values()
-                .map(|a| {
-                    let f = a.window.frame();
-                    (a.window.isVisible(), f.origin.x, f.origin.y, f.size.width)
-                })
-                .collect::<Vec<_>>()
-        })
-    })
-    .ok_or("le fil principal ne répond pas")?;
-    if arrows.iter().any(|(visible, ..)| *visible) {
-        Ok(format!("{arrows:?}"))
-    } else {
-        Err(format!("aucune flèche visible : {arrows:?}"))
-    }
-}
-
 impl Marker {
     pub fn new(color: Rgb, name: &str) -> Option<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);

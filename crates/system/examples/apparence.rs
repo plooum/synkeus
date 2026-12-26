@@ -31,9 +31,10 @@ fn run() -> i32 {
         shape.is_some(),
         format!("{:?}, forme {shape:?}", state.map(|s| (s.x, s.y, s.visible))),
     );
-    let diagnostic = synkeus_system::marker::diagnostic();
-    check("flèche", diagnostic.is_ok(), format!("{diagnostic:?}"));
-
+    #[cfg(target_os = "macos")]
+    let windows = synkeus_system::macos::own_windows();
+    #[cfg(target_os = "macos")]
+    check("flèche", !windows.is_empty(), format!("fenêtres {windows:?}"));
     #[cfg(target_os = "macos")]
     if failures > 0 {
         let _ = std::process::Command::new("/usr/bin/sample")

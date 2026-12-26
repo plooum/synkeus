@@ -79,15 +79,6 @@ fn rounded_rows(w: i32, h: i32, r: f64) -> Vec<(i32, i32, i32)> {
 /// détruite.
 pub struct Marker(imp::Marker);
 
-/// Pour les essais : les flèches existent-elles vraiment à l'écran ? Sous
-/// macOS, elles sont créées à part, par le fil principal.
-pub fn diagnostic() -> Result<String, String> {
-    #[cfg(target_os = "macos")]
-    return imp::diagnostic();
-    #[cfg(not(target_os = "macos"))]
-    Ok("créée".into())
-}
-
 impl Marker {
     /// Flèche de couleur `color` (RVB), avec le nom `name` dessous (aucun
     /// s'il est vide). `None` si le système ne le permet pas (hors X11).

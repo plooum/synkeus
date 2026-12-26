@@ -160,13 +160,7 @@ impl Test {
             core.send_input(PeerMsg::MouseMove { x, y });
         }
         std::thread::sleep(Duration::from_millis(1000));
-        let mut windows = Vec::new();
-        for win in xcap::Window::all()? {
-            if win.pid().is_ok_and(|p| p == std::process::id()) {
-                let rect = (win.x()?, win.y()?, win.width()? as i32, win.height()? as i32);
-                windows.push(rect);
-            }
-        }
+        let windows = own_windows()?;
         for (x, y) in targets {
             let (px, py) = ((x * w) as i32, (y * h) as i32);
             // La pointe est dans la fenêtre de la flèche.
@@ -182,12 +176,39 @@ impl Test {
         second.end_session();
         // Une flèche disparaît avec son contrôleur, l'autre après 3 s.
         std::thread::sleep(Duration::from_secs(5));
-        let left = xcap::Window::all()?
-            .iter()
-            .filter(|w| w.pid().is_ok_and(|p| p == std::process::id()))
-            .count();
+        let left = own_windows()?.len();
         self.check("flèches cachées ensuite", left == 0, format!("{left} fenêtre(s)"));
         Ok(())
+    }
+
+    /// Le curseur est transmis à part : dessiné aussi dans l'image, il
+    /// apparaîtrait en double. De même pour les flèches des contrôleurs.
+    fn cursor_not_in_image(&mut self) {
+        let spots = [(0.15f32, 0.72f32), (0.3, 0.68), (0.15, 0.6)];
+        let mut images = Vec::new();
+        for (x, y) in spots {
+            self.viewer.send_input(PeerMsg::MouseMove { x, y });
+            std::thread::sleep(Duration::from_millis(1200));
+            images.extend(self.snapshot(&format!("curseur-{}", images.len())));
+        }
+        self.check("images du curseur", images.len() == spots.len(), String::new());
+        for (i, img) in images.iter().enumerate() {
+            let (x, y) = spots[i];
+            let other = &images[(i + 1) % images.len()];
+            let (px, py) = ((x * img.width() as f32) as u32, (y * img.height() as f32) as u32);
+            let changed = (px - 4..px + 20)
+                .flat_map(|x| (py - 4..py + 20).map(move |y| (x, y)))
+                .filter(|&(x, y)| {
+                    let (a, b) = (img.get_pixel(x, y).0, other.get_pixel(x, y).0);
+                    a.iter().zip(b).any(|(a, b)| a.abs_diff(b) > 60)
+                })
+                .count();
+            self.check(
+                "curseur absent de l'image",
+                changed < 15,
+                format!("en ({px}, {py}), {changed} pixels changés"),
+            );
+        }
     }
 
     fn typing(&mut self) {
@@ -382,6 +403,7 @@ fn run() -> anyhow::Result<bool> {
     });
     t.check("forme du curseur", shape.is_some(), format!("{shape:?}"));
     t.pointer();
+    t.cursor_not_in_image();
     if !service && (MAC || cfg!(windows)) {
         t.arrows(&base, &setup, &id, &password)?;
     }
@@ -398,6 +420,19 @@ fn run() -> anyhow::Result<bool> {
     std::fs::remove_dir_all(base).ok();
     println!("{} échec(s)", t.failures.len());
     Ok(t.failures.is_empty())
+}
+
+/// Place et taille des fenêtres de ce programme. Sous macOS, xcap passe sous
+/// silence celles qui sont exclues des captures, comme les flèches.
+fn own_windows() -> anyhow::Result<Vec<(i32, i32, i32, i32)>> {
+    #[cfg(target_os = "macos")]
+    return Ok(synkeus_system::macos::own_windows());
+    #[cfg(not(target_os = "macos"))]
+    xcap::Window::all()?
+        .iter()
+        .filter(|w| w.pid().is_ok_and(|p| p == std::process::id()))
+        .map(|w| Ok((w.x()?, w.y()?, w.width()? as i32, w.height()? as i32)))
+        .collect()
 }
 
 fn main() {
