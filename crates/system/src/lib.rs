@@ -8,16 +8,22 @@
 //!   active (écran de connexion compris), un agent sans fenêtre qui n'accepte
 //!   que l'accès sans surveillance.
 //!
+//! * [`input`] : souris et clavier simulés (Windows, macOS).
+//! * [`marker`] : flèches des contrôleurs sur l'écran de l'hôte.
 //! * [`cursor`] : position et forme du curseur, montrées au contrôleur.
 //!
 //! Ce crate ne dépend d'aucune bibliothèque C : il se vérifie pour toutes les
 //! plateformes depuis n'importe laquelle (`cargo check --target …`).
 
 pub mod cursor;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod input;
 pub mod machine;
 pub mod marker;
 pub mod session;
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -41,6 +47,73 @@ pub fn current_exe() -> std::io::Result<PathBuf> {
 pub fn follow_input_desktop() {
     #[cfg(windows)]
     windows::follow_input_desktop();
+}
+
+/// À appeler au tout début du programme. Windows : coordonnées en pixels
+/// réels, même quand l'affichage est agrandi. Sans effet ailleurs.
+pub fn init_process() {
+    #[cfg(windows)]
+    windows::process_dpi_aware();
+}
+
+/// Programme sans fenêtre : exécute `work` et renvoie son code de sortie. Sous
+/// macOS, le fil principal traite pendant ce temps les événements du système
+/// (flèches et curseur en dépendent), et `work` tourne dans un autre fil.
+pub fn run_headless(work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
+    #[cfg(target_os = "macos")]
+    return macos::run_with_main_loop(work);
+    #[cfg(not(target_os = "macos"))]
+    work()
+}
+
+/// Empêche macOS de mettre l'application en sommeil quand sa fenêtre est
+/// cachée. Sans effet ailleurs.
+pub fn stay_responsive() {
+    #[cfg(target_os = "macos")]
+    macos::stay_responsive();
+}
+
+/// Windows : fait simuler Ctrl+Alt+Suppr par le service système. `None`
+/// ailleurs, où la combinaison n'a rien de particulier.
+pub fn secure_attention() -> Option<Result<(), String>> {
+    #[cfg(windows)]
+    return Some(windows::request_secure_attention().map_err(|e| format!("{e:#}")));
+    #[cfg(not(windows))]
+    None
+}
+
+/// La session de ce processus est-elle affichée à l'écran ? Sous macOS,
+/// plusieurs utilisateurs peuvent avoir leur session ouverte, chacune avec
+/// son agent ; ailleurs, le superviseur s'en occupe.
+pub fn session_on_console() -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::session_on_console();
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
+/// Autorisations de confidentialité de macOS nécessaires pour être contrôlé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Permissions {
+    /// « Enregistrement de l'écran ».
+    pub screen: bool,
+    /// « Accessibilité » : souris et clavier.
+    pub input: bool,
+}
+
+/// État des autorisations ; `None` sur les systèmes qui n'en demandent pas.
+/// `ask` : demander celles qui manquent (macOS affiche ses propres fenêtres).
+pub fn permissions(ask: bool) -> Option<Permissions> {
+    #[cfg(target_os = "macos")]
+    return Some(Permissions {
+        screen: macos::screen_allowed(ask),
+        input: macos::input_allowed(ask),
+    });
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = ask;
+        None
+    }
 }
 
 /// Protège une valeur pour la ligne de commande d'un `ExecStart` systemd ou

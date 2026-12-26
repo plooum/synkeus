@@ -549,6 +549,9 @@ function onEvent(e) {
       state.outgoingSas = e.sas;
       break;
     case 'session_started':
+      keyboard.reset();
+      keyboard.setRemote('');
+      $('viewer-cad').hidden = false;
       state.outgoing = null;
       state.session = { role: e.role, peer_id: e.peer_id, peer_name: e.peer_name, sas: e.sas };
       state.panelOpen = false;
@@ -580,6 +583,8 @@ function onEvent(e) {
       break;
     case 'screen_info':
       screenSize = `${e.width} × ${e.height}`;
+      keyboard.setRemote(e.os);
+      $('viewer-cad').hidden = e.os === 'macos';
       showVideoInfo();
       break;
     case 'host_error':
@@ -888,6 +893,7 @@ canvas.addEventListener('mousedown', (e) => {
   $('viewer-stage').focus();
   const pos = position(e);
   if (pos) input({ type: 'mouse_move', ...pos });
+  keyboard.sendAlt();
   pressedButtons.add(button);
   input({ type: 'mouse_button', button, down: true });
 });
@@ -914,35 +920,30 @@ canvas.addEventListener('wheel', (e) => {
   }
 }, { passive: false });
 
-const pressedKeys = new Map(); // code → key
+const keyboard = new RemoteKeyboard(input);
 function onKey(e, down) {
   if (!viewing() || document.querySelector('dialog[open]') || e.isComposing) return;
   // La saisie dans le panneau (chat) reste locale.
   if (e.target instanceof Element && e.target.closest('#session-panel')) return;
   e.preventDefault();
   e.stopPropagation();
-  if (down) {
-    // La répétition automatique est produite par l'ordinateur distant.
-    if (e.repeat) return;
-    pressedKeys.set(e.code, e.key);
-    input({ type: 'key', key: e.key, code: e.code, down: true });
-  } else {
-    const key = pressedKeys.get(e.code) ?? e.key;
-    pressedKeys.delete(e.code);
-    input({ type: 'key', key, code: e.code, down: false });
-  }
+  keyboard.event(e, down);
 }
 document.addEventListener('keydown', (e) => onKey(e, true), true);
 document.addEventListener('keyup', (e) => onKey(e, false), true);
 
 // Rien ne doit rester enfoncé quand la fenêtre perd le focus.
 function releaseAll() {
-  for (const [code, key] of pressedKeys) input({ type: 'key', key, code, down: false });
-  pressedKeys.clear();
+  keyboard.releaseAll();
   for (const button of pressedButtons) input({ type: 'mouse_button', button, down: false });
   pressedButtons.clear();
 }
 window.addEventListener('blur', () => viewing() && releaseAll());
+
+$('viewer-cad').addEventListener('click', () => {
+  keyboard.secureAttention();
+  $('viewer-stage').focus();
+});
 
 // ---------------------------------------------------------------- actions
 
@@ -1372,6 +1373,10 @@ function renderService(s) {
     id.textContent = formatId(agent.id);
     info.append('Numéro du service : ', id);
     if (agent.session) info.append(` · session en cours avec ${formatId(agent.session)}`);
+    const p = agent.permissions;
+    if (p && !(p.screen && p.input)) {
+      info.append(' · autorisations de macOS manquantes : accordez-les à SynKeus dans Réglages Système → Confidentialité et sécurité.');
+    }
   } else {
     info.textContent = agent.message || 'Service installé, en attente de connexion au serveur…';
   }
@@ -1432,6 +1437,40 @@ $('system-service').addEventListener('click', (e) => {
   serviceAction(e.currentTarget, installed ? 'uninstall_system_service' : 'install_system_service', undefined,
     installed ? 'Service système désinstallé. Son numéro est conservé pour une réinstallation.' : 'Service système installé.');
 });
+// ---------------------------------------------------------------- autorisations (macOS)
+
+function renderPermissions(p) {
+  // Absentes ailleurs que sous macOS ; la carte disparaît une fois tout accordé.
+  $('permissions').hidden = !p || (p.screen && p.input);
+  if (!p) return;
+  for (const which of ['screen', 'input']) {
+    $(`perm-${which}`).hidden = p[which];
+    $(`perm-${which}-state`).textContent = p[which] ? 'Accordée.' : 'Manquante : activez SynKeus dans la liste.';
+  }
+  state.permissionsMissing = !p.screen || !p.input;
+  $('permissions-note').hidden = !state.permissionsMissing;
+}
+
+async function refreshPermissions() {
+  try {
+    renderPermissions(await invoke('get_permissions'));
+  } catch (e) {
+    console.warn('autorisations', e);
+  }
+}
+
+for (const which of ['screen', 'input']) {
+  $(`perm-${which}`).addEventListener('click', async () => {
+    if (which === 'screen') $('perm-restart-row').hidden = false;
+    await call('ask_permission', { which });
+  });
+}
+$('permissions-open').addEventListener('click', () => setView('settings'));
+$('perm-restart').addEventListener('click', () => call('restart'));
+setInterval(() => {
+  if (state.permissionsMissing && document.visibilityState === 'visible') refreshPermissions();
+}, 3000);
+
 // Le numéro du service arrive quelques secondes après l'installation.
 setInterval(() => {
   if (serviceState?.system?.installed && document.visibilityState === 'visible') refreshService();
@@ -1449,6 +1488,7 @@ async function init() {
   await invoke('subscribe_frames', { channel: frames });
   await probeDecoders();
   refreshService();
+  refreshPermissions();
   const s = await invoke('get_state');
   $('version').textContent = s.version;
   applyConfig(s.config);

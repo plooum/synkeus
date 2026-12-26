@@ -248,6 +248,8 @@ function cryptoFailure() {
 async function startSession() {
   if (!session) return;
   inSession = true;
+  keyboard.setRemote('');
+  $('cad').hidden = false;
   $('sas-box').hidden = true;
   const who = peerName ? `${peerName} (${formatId(target)})` : formatId(target);
   $('viewer-title').textContent = `Contrôle de ${who}`;
@@ -271,6 +273,8 @@ function peerMsg(msg) {
   switch (msg.type) {
     case 'screen_info':
       screenSize = `${msg.width} × ${msg.height}`;
+      keyboard.setRemote(msg.os);
+      $('cad').hidden = msg.os === 'macos';
       showVideoInfo();
       break;
     case 'host_error':
@@ -574,6 +578,7 @@ canvas.addEventListener('mousedown', (e) => {
   $('stage').focus();
   const pos = position(e);
   if (pos) input({ type: 'mouse_move', ...pos });
+  keyboard.sendAlt();
   pressedButtons.add(button);
   input({ type: 'mouse_button', button, down: true });
 });
@@ -600,21 +605,12 @@ canvas.addEventListener('wheel', (e) => {
   }
 }, { passive: false });
 
-const pressedKeys = new Map(); // code → key
+const keyboard = new RemoteKeyboard((msg) => input(msg));
 function onKey(e, down) {
   if (!inSession || e.isComposing) return;
   e.preventDefault();
   e.stopPropagation();
-  if (down) {
-    // La répétition automatique est produite par l'ordinateur distant.
-    if (e.repeat) return;
-    pressedKeys.set(e.code, e.key);
-    input({ type: 'key', key: e.key, code: e.code, down: true });
-  } else {
-    const key = pressedKeys.get(e.code) ?? e.key;
-    pressedKeys.delete(e.code);
-    input({ type: 'key', key, code: e.code, down: false });
-  }
+  keyboard.event(e, down);
 }
 document.addEventListener('keydown', (e) => onKey(e, true), true);
 document.addEventListener('keyup', (e) => onKey(e, false), true);
@@ -622,18 +618,16 @@ document.addEventListener('keyup', (e) => onKey(e, false), true);
 // Rien ne doit rester enfoncé quand la page perd le focus.
 function releaseAll(send = true) {
   if (send) {
-    for (const [code, key] of pressedKeys) input({ type: 'key', key, code, down: false });
+    keyboard.releaseAll();
     for (const button of pressedButtons) input({ type: 'mouse_button', button, down: false });
   }
-  pressedKeys.clear();
+  keyboard.reset();
   pressedButtons.clear();
 }
 window.addEventListener('blur', () => inSession && releaseAll());
 
 $('cad').addEventListener('click', () => {
-  const keys = [['Control', 'ControlLeft'], ['Alt', 'AltLeft'], ['Delete', 'Delete']];
-  for (const [key, code] of keys) input({ type: 'key', key, code, down: true });
-  for (const [key, code] of keys.reverse()) input({ type: 'key', key, code, down: false });
+  keyboard.secureAttention();
   $('stage').focus();
 });
 

@@ -32,9 +32,12 @@ argon2 = "0.5"
 base64 = "0.22"
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 xcap = "0.10"
-enigo = "0.6"
 openh264 = "0.9"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+# Souris et clavier : Windows et macOS ont leur propre code (synkeus-system).
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+enigo = "0.6"
 
 [dev-dependencies]
 tracing-subscriber.workspace = true

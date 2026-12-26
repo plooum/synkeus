@@ -436,7 +436,14 @@ pub struct PasswordChallenge {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PeerMsg {
     /// Hôte → contrôleur : dimensions de l'écran partagé, en pixels.
-    ScreenInfo { width: u32, height: u32 },
+    ScreenInfo {
+        width: u32,
+        height: u32,
+        /// Système de l'hôte (« windows », « macos », « linux »), pour les
+        /// raccourcis (Ctrl ou Commande). Absent avant la 0.10.0 : vide.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        os: String,
+    },
     /// Hôte → contrôleur : problème côté hôte (capture impossible…).
     HostError { message: String },
     /// Contrôleur → hôte : formats vidéo que le contrôleur sait décoder

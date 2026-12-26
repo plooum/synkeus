@@ -78,6 +78,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../../client/ui/pointeurs.js"),
     ),
+    (
+        "/clavier.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../client/ui/clavier.js"),
+    ),
     // Construits par crates/web/construire.sh.
     (
         "/wasm/synkeus_web.js",

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Service système et installateur .msi : même rôle que installateur.nsh. Les
+     échecs sont ignorés : le service n'est pas toujours installé. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!-- Référencé par tauri.conf.json : c'est ce qui inclut ce fragment. -->
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="SynkeusService" Guid="6B0E4F0B-6E0B-4B62-9C0B-2F5D1B7A3C11" Win64="yes">
+        <RegistryValue Root="HKLM" Key="Software\SynKeus" Name="Msi" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <CustomAction Id="StopSynkeusService" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]net.exe&quot; stop Synkeus /y" />
+    <CustomAction Id="StartSynkeusService" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]sc.exe&quot; start Synkeus" />
+    <CustomAction Id="RemoveSynkeusService" FileKey="Path" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="--uninstall-system-service" />
+
+    <InstallExecuteSequence>
+      <Custom Action="StopSynkeusService" After="RemoveExistingProducts" />
+      <!-- Vraie désinstallation, pas le remplacement par une autre version. -->
+      <Custom Action="RemoveSynkeusService" Before="RemoveFiles">REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="StartSynkeusService" Before="InstallFinalize">NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

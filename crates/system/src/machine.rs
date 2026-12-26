@@ -54,6 +54,9 @@ pub struct AgentStatus {
     pub message: Option<String>,
     /// Numéro du contrôleur, pendant une session.
     pub session: Option<String>,
+    /// macOS : autorisations de confidentialité de l'agent.
+    #[serde(default)]
+    pub permissions: Option<crate::Permissions>,
 }
 
 /// Enregistre l'état de l'agent (lisible par tous les utilisateurs).
@@ -65,7 +68,10 @@ pub fn write_status(dir: &Path, status: &AgentStatus) {
         #[cfg(unix)]
         Ok(()) => {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644));
+            // macOS : l'agent change d'identité (root dans la fenêtre de
+            // connexion, puis l'utilisateur) et doit pouvoir le réécrire.
+            let mode = if cfg!(target_os = "macos") { 0o666 } else { 0o644 };
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
         }
         #[cfg(not(unix))]
         Ok(()) => {}
@@ -504,7 +510,31 @@ mod imp {
         // (ou de root dans la fenêtre de connexion) : le dossier doit lui
         // rester accessible.
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))?;
+        // L'état, lui, est écrit par l'agent : créé ici, dans un dossier que
+        // seul root modifie, il ne peut pas être remplacé par un lien.
+        super::write_status(dir, &super::AgentStatus::default());
         Ok(())
+    }
+
+    fn launchctl(args: &[&str]) -> bool {
+        Command::new("/bin/launchctl")
+            .args(args)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    /// Session graphique affichée, au sens de launchd (« gui/501 »). `None`
+    /// devant la fenêtre de connexion.
+    fn console_domain() -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        let uid = std::fs::metadata("/dev/console").ok()?.uid();
+        (uid != 0).then(|| format!("gui/{uid}"))
+    }
+
+    fn stop_agent() {
+        if let Some(domain) = console_domain() {
+            launchctl(&["bootout", &format!("{domain}/{LABEL}")]);
+        }
     }
 
     pub fn install(exe: &Path, config_dir: &Path) -> Result<()> {
@@ -519,11 +549,29 @@ mod imp {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o644))?;
         }
+        // Démarré tout de suite dans la session ouverte ; launchd le lance
+        // ensuite à chaque ouverture de session et dans la fenêtre de
+        // connexion.
+        stop_agent();
+        if let Some(domain) = console_domain() {
+            let plist = plist_path().to_string_lossy().into_owned();
+            // L'arrêt de l'ancien agent n'est pas immédiat.
+            let started = (0..10).any(|_| {
+                launchctl(&["bootstrap", &domain, &plist]) || {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    false
+                }
+            });
+            if !started {
+                tracing::warn!("agent non démarré : il le sera à la prochaine ouverture de session");
+            }
+        }
         Ok(())
     }
 
     pub fn uninstall() -> Result<()> {
         if is_installed() {
+            stop_agent();
             std::fs::remove_file(plist_path()).context("suppression de l'agent launchd")?;
         }
         Ok(())

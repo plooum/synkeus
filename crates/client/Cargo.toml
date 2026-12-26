@@ -32,3 +32,7 @@ gtk = "0.19"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = { version = "0.18", default-features = false }
+
+# Une seule instance par session ; macOS s'en charge lui-même.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"

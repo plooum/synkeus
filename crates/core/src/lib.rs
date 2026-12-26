@@ -17,6 +17,7 @@ pub mod config;
 pub mod contacts;
 pub mod files;
 mod host;
+mod inject;
 pub mod net;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -118,21 +119,11 @@ pub enum Event {
     ScreenInfo {
         width: u32,
         height: u32,
+        /// Système de l'hôte (`std::env::consts::OS` ; vide s'il ne le dit pas).
+        os: String,
     },
     HostError {
         message: String,
-    },
-    /// Hôte : un contrôleur a déplacé son pointeur ou cliqué (position
-    /// normalisée sur l'écran partagé), pour le montrer à la personne assise
-    /// devant l'hôte, à sa couleur (`#rrggbb`).
-    ControllerPointer {
-        peer_id: String,
-        /// Son nom (ou son numéro), affiché sous la flèche.
-        name: String,
-        color: String,
-        x: f32,
-        y: f32,
-        click: bool,
     },
     /// Les personnes qui contrôlent l'hôte. Hôte (`you` vide) : à chaque
     /// arrivée ou départ. Contrôleur (`you` : son numéro) : envoyé par
@@ -1761,7 +1752,9 @@ impl Conn {
                 }
                 session.transfers.peer_rejected(id);
             }
-            PeerMsg::ScreenInfo { width, height } if viewer => self.shared.emit(Event::ScreenInfo { width, height }),
+            PeerMsg::ScreenInfo { width, height, os } if viewer => {
+                self.shared.emit(Event::ScreenInfo { width, height, os })
+            }
             PeerMsg::HostError { message } if viewer => self.shared.emit(Event::HostError { message }),
             PeerMsg::VideoSupport { codecs, cursor } if !viewer => {
                 peer.video = Some((codecs.iter().any(|c| c == "h264"), cursor));
@@ -1812,37 +1805,13 @@ impl Conn {
             | PeerMsg::Wheel { .. }
             | PeerMsg::Key { .. }) => {
                 let Some(h) = &session.host else { return };
-                let color = synkeus_proto::controller_color(peer.slot);
-                let name = peer.label(from);
                 if !peer.named {
-                    h.name(peer.slot, name.clone());
+                    h.name(peer.slot, peer.label(from));
                     peer.named = true;
                 }
-                match input {
-                    PeerMsg::MouseMove { x, y } => {
-                        peer.pointer = Some((x, y));
-                        session.pointers_moved = true;
-                        self.shared.emit(Event::ControllerPointer {
-                            peer_id: from.to_string(),
-                            name,
-                            color,
-                            x,
-                            y,
-                            click: false,
-                        });
-                    }
-                    PeerMsg::MouseButton { down: true, .. } => {
-                        let (x, y) = peer.pointer.unwrap_or((0.5, 0.5));
-                        self.shared.emit(Event::ControllerPointer {
-                            peer_id: from.to_string(),
-                            name,
-                            color,
-                            x,
-                            y,
-                            click: true,
-                        });
-                    }
-                    _ => {}
+                if let PeerMsg::MouseMove { x, y } = input {
+                    peer.pointer = Some((x, y));
+                    session.pointers_moved = true;
                 }
                 h.input(peer.slot, input);
             }

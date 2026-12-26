@@ -4,17 +4,18 @@
 use std::cell::Cell;
 use std::ffi::{OsStr, OsString, c_void};
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use windows_service::service::{
     ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept, ServiceErrorControl,
     ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod, ServiceInfo, ServiceStartType, ServiceState,
-    ServiceStatus, ServiceType,
+    ServiceStatus, ServiceType, UserEventCode,
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
@@ -24,14 +25,19 @@ use windows_sys::Win32::Security::{
     DuplicateTokenEx, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
     TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary, TokenSessionId,
 };
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+    RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
 use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, HDESK, OpenInputDesktop, SetThreadDesktop};
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken,
     PROCESS_INFORMATION, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+};
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
@@ -40,6 +46,9 @@ const SERVICE_NAME: &str = "Synkeus";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "Synkeus";
 const STILL_ACTIVE: u32 = 259;
+const MARKED_FOR_DELETE: i32 = 1072;
+/// Commande envoyée au service : simuler Ctrl+Alt+Suppr.
+const SECURE_ATTENTION: u32 = 200;
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(Some(0)).collect()
@@ -141,6 +150,104 @@ pub fn set_run_value(command: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------------ mise à l'échelle
+
+/// Coordonnées en pixels réels pour tout le processus. Sans cela, avec un
+/// affichage à 125 % ou plus, Windows réduirait les dimensions de l'écran et
+/// la position de la souris. À appeler avant de créer une fenêtre.
+pub fn process_dpi_aware() {
+    // SAFETY : fonction sans pointeur ; un échec (déjà réglé) est sans effet.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
+
+/// Même réglage, pour le fil courant seulement.
+pub fn thread_dpi_aware() {
+    // SAFETY : fonction sans pointeur.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
+
+// ------------------------------------------------------------------ Ctrl+Alt+Suppr
+
+/// Demande au service système de simuler Ctrl+Alt+Suppr. Windows réserve
+/// cette combinaison : seul un service peut la produire.
+pub fn request_secure_attention() -> Result<()> {
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let service = manager
+        .open_service(SERVICE_NAME, ServiceAccess::USER_DEFINED_CONTROL)
+        .context("service système absent")?;
+    service.notify(UserEventCode::from_raw(SECURE_ATTENTION).expect("code valide"))?;
+    Ok(())
+}
+
+/// Dans le service : simule Ctrl+Alt+Suppr dans la session de la console.
+fn secure_attention() -> Result<()> {
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+    const VALUE: &str = "SoftwareSASGeneration";
+    /// Bit de la stratégie qui l'autorise aux services.
+    const SERVICES: u32 = 1;
+    let (key, value) = (wide(KEY), wide(VALUE));
+    let set = |policy: u32| {
+        // SAFETY : chaînes terminées par un zéro ; valeur de quatre octets.
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                value.as_ptr(),
+                REG_DWORD,
+                (&raw const policy).cast(),
+                size_of::<u32>() as u32,
+            )
+        }
+    };
+    let mut policy = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY : tampon de quatre octets, comme annoncé.
+    let known = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut policy).cast(),
+            &mut size,
+        )
+    } == 0;
+    // Par défaut, Windows ignore les demandes des programmes. On l'autorise
+    // le temps de celle-ci, puis on remet la stratégie comme elle était.
+    let allowed = known && policy & SERVICES != 0;
+    if !allowed {
+        let err = set(policy | SERVICES);
+        if err != 0 {
+            bail!("stratégie SoftwareSASGeneration : erreur {err}");
+        }
+    }
+    let name = wide("sas.dll");
+    // SAFETY : bibliothèque de Windows, cherchée dans System32 seulement ;
+    // `SendSAS` prend un BOOL et ne renvoie rien.
+    let sent = unsafe {
+        let library = LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        (!library.is_null())
+            .then(|| GetProcAddress(library, c"SendSAS".as_ptr().cast()))
+            .flatten()
+            .map(|f| {
+                let send: unsafe extern "system" fn(i32) = std::mem::transmute(f);
+                send(0);
+            })
+    };
+    if !allowed {
+        // Windows traite la demande après coup.
+        std::thread::sleep(Duration::from_secs(1));
+        if known {
+            set(policy);
+        } else {
+            // SAFETY : chaînes terminées par un zéro.
+            unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), value.as_ptr()) };
+        }
+    }
+    sent.context("sas.dll introuvable")
+}
+
 // ------------------------------------------------------------------ bureau d'entrée
 
 thread_local! {
@@ -151,6 +258,7 @@ thread_local! {
 /// de connexion, invite UAC). Nécessite le compte SYSTEM pour les bureaux
 /// sécurisés ; sans effet en cas d'échec.
 pub fn follow_input_desktop() {
+    thread_dpi_aware();
     // SAFETY : appels Win32 simples ; le descripteur précédent n'est fermé
     // qu'une fois le nouveau bureau attaché.
     unsafe {
@@ -218,6 +326,7 @@ pub fn service_exists() -> bool {
 fn icacls(args: &[&OsStr]) -> Result<()> {
     let status = Command::new("icacls")
         .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
         .status()
         .context("icacls introuvable")?;
     if !status.success() {
@@ -268,10 +377,20 @@ pub fn install_service(exe: &Path, config_dir: &Path) -> Result<()> {
         account_name: None, // LocalSystem
         account_password: None,
     };
-    let service = manager.create_service(
-        &info,
-        ServiceAccess::CHANGE_CONFIG | ServiceAccess::START | ServiceAccess::QUERY_STATUS,
-    )?;
+    let access = ServiceAccess::CHANGE_CONFIG | ServiceAccess::START | ServiceAccess::QUERY_STATUS;
+    let mut created = manager.create_service(&info, access);
+    // L'ancien service ne disparaît qu'une fois refermé par tous les
+    // programmes qui le consultent.
+    for _ in 0..20 {
+        match &created {
+            Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(MARKED_FOR_DELETE) => {
+                std::thread::sleep(Duration::from_millis(500));
+                created = manager.create_service(&info, access);
+            }
+            _ => break,
+        }
+    }
+    let service = created?;
     service.set_description(
         "Prise en main à distance SynKeus : accès sans surveillance, même avant l'ouverture d'une session.",
     )?;
@@ -330,12 +449,22 @@ fn service_main(_arguments: Vec<OsString>) {
     }
 }
 
+/// Ce que le gestionnaire de services demande à la boucle du service.
+enum Order {
+    Stop,
+    SecureAttention,
+}
+
 fn service_loop() -> Result<()> {
     let (exe, config_dir) = TARGET.get().cloned().context("service mal initialisé")?;
-    let (stop_tx, stop_rx) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     let handler = move |control| match control {
         ServiceControl::Stop | ServiceControl::Shutdown => {
-            let _ = stop_tx.send(());
+            let _ = tx.send(Order::Stop);
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::UserEvent(code) if code.to_raw() == SECURE_ATTENTION => {
+            let _ = tx.send(Order::SecureAttention);
             ServiceControlHandlerResult::NoError
         }
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
@@ -360,6 +489,7 @@ fn service_loop() -> Result<()> {
 
     let line = command_line(&exe, &super::machine::agent_args(&config_dir));
     let mut agent: Option<Agent> = None;
+    let mut last_attention: Option<Instant> = None;
     loop {
         // SAFETY : fonction sans paramètre.
         let session = unsafe { WTSGetActiveConsoleSessionId() };
@@ -373,8 +503,16 @@ fn service_loop() -> Result<()> {
                 }
             }
         }
-        if stop_rx.recv_timeout(Duration::from_secs(2)).is_ok() {
-            break;
+        match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(Order::Stop) => break,
+            // Tout programme local peut le demander : pas en rafale.
+            Ok(Order::SecureAttention) if last_attention.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) => {
+                last_attention = Some(Instant::now());
+                if let Err(e) = secure_attention() {
+                    tracing::error!("Ctrl+Alt+Suppr : {e:#}");
+                }
+            }
+            Ok(Order::SecureAttention) | Err(_) => {}
         }
     }
     drop(agent);

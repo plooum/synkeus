@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use image::ExtendedColorType;
 use image::codecs::jpeg::JpegEncoder;
 use openh264::OpenH264API;
@@ -20,6 +19,7 @@ use synkeus_proto::{BIN_FRAME_H264, BIN_FRAME_JPEG, H264_KEYFRAME, MouseButton, 
 use tokio::sync::mpsc;
 
 use crate::config::VideoSettings;
+use crate::inject::{Button, Held, Injector, SYSTEM_REPEATS};
 
 /// Zone de l'écran partagé dans le repère des coordonnées de la souris.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,6 +329,19 @@ fn cursor_loop(
     }
 }
 
+/// La capture est signalée en panne après ce nombre d'échecs de suite.
+const CAPTURE_ERRORS: u32 = 10;
+
+fn capture_failure(error: &str) -> String {
+    if cfg!(windows) {
+        format!(
+            "écran momentanément invisible ({error}). Windows affiche peut-être une demande d'autorisation ou l'écran de verrouillage, que seul le service système de SynKeus peut montrer."
+        )
+    } else {
+        format!("la capture d'écran échoue : {error}")
+    }
+}
+
 /// Intervalle entre deux vérifications des écrans branchés.
 const SCREENS_RECHECK: Duration = Duration::from_secs(3);
 
@@ -340,9 +353,34 @@ fn capture_loop(
     output: mpsc::UnboundedSender<PeerMsg>,
     video: VideoSettings,
 ) {
-    let mut screens = match Screens::detect() {
-        Ok(s) => s,
-        Err(e) => return host_error(&output, format!("capture d'écran impossible : {e}")),
+    if let Some(p) = synkeus_system::permissions(false)
+        && !p.screen
+    {
+        // Sans elle, macOS donne une image du seul fond d'écran, sans erreur.
+        host_error(
+            &output,
+            "autorisez SynKeus dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran, puis relancez-le : seul le fond d'écran est visible."
+                .into(),
+        );
+        synkeus_system::permissions(true);
+    }
+    synkeus_system::follow_input_desktop();
+    // Aucun écran (en veille, débranché…) : on attend qu'il revienne.
+    let mut signalled = false;
+    let mut screens = loop {
+        match Screens::detect() {
+            Ok(s) => break s,
+            Err(e) if !signalled => {
+                signalled = true;
+                host_error(&output, format!("capture d'écran impossible : {e}"));
+            }
+            Err(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        synkeus_system::follow_input_desktop();
     };
     *geometry.lock().unwrap_or_else(|e| e.into_inner()) = Some(screens.bounds);
     let mut detected = Instant::now();
@@ -386,13 +424,23 @@ fn capture_loop(
         }
         let img = match screens.capture() {
             Ok(img) => {
+                if errors >= CAPTURE_ERRORS {
+                    tracing::info!("capture d'écran rétablie");
+                    control.keyframe.store(true, Ordering::Relaxed);
+                }
                 errors = 0;
                 img
             }
+            // Souvent passager : invite UAC ou écran verrouillé de Windows
+            // (invisibles sans le service système), changement d'écran… On
+            // le signale une fois, et on continue d'essayer.
             Err(e) => {
                 errors += 1;
-                if errors == 10 {
-                    return host_error(&output, format!("la capture d'écran échoue : {e}"));
+                if errors == CAPTURE_ERRORS {
+                    host_error(&output, capture_failure(&e));
+                }
+                if errors >= CAPTURE_ERRORS {
+                    std::thread::sleep(Duration::from_millis(300));
                 }
                 sleep();
                 continue;
@@ -414,6 +462,7 @@ fn capture_loop(
             let _ = output.send(PeerMsg::ScreenInfo {
                 width: size.0,
                 height: size.1,
+                os: std::env::consts::OS.into(),
             });
         }
 
@@ -658,6 +707,7 @@ fn marker_loop(rx: std::sync::mpsc::Receiver<MarkerEvent>) {
             Err(RecvTimeoutError::Disconnected) => break,
         }
         for (slot, m) in &mut markers {
+            m.marker.tick();
             if m.flash_until.is_some_and(|t| Instant::now() >= t) {
                 m.marker.set_flash(false);
                 m.flash_until = None;
@@ -682,46 +732,73 @@ fn marker_loop(rx: std::sync::mpsc::Receiver<MarkerEvent>) {
     }
 }
 
+/// Répétition d'une touche tenue enfoncée, quand le système ne la fait pas.
+struct Repeat {
+    /// Contrôleur et code physique de la touche.
+    id: (usize, String),
+    held: Held,
+    next: Instant,
+}
+
+/// Délai avant la première répétition, puis entre deux.
+const REPEAT_DELAY: Duration = Duration::from_millis(500);
+const REPEAT_INTERVAL: Duration = Duration::from_millis(33);
+/// Contrôle impossible (autorisation manquante sous macOS) : nouvel essai
+/// après ce délai, pour reprendre dès qu'elle est accordée.
+const INJECTOR_RETRY: Duration = Duration::from_secs(2);
+
 fn input_loop(
     rx: std::sync::mpsc::Receiver<Input>,
     geometry: Arc<Mutex<Option<Geometry>>>,
     output: mpsc::UnboundedSender<PeerMsg>,
     marker: std::sync::mpsc::Sender<MarkerEvent>,
 ) {
-    let mut enigo = match Enigo::new(&Settings::default()) {
-        Ok(e) => e,
-        Err(e) => {
-            host_error(&output, format!("contrôle de la souris et du clavier impossible : {e}"));
-            // On vide le canal jusqu'à la fin de la session.
-            for _ in rx {}
-            return;
-        }
-    };
+    use std::sync::mpsc::RecvTimeoutError;
+
+    let open = || Injector::new().map_err(|e| format!("contrôle de la souris et du clavier impossible : {e}"));
+    let mut injector = open().map_err(|e| host_error(&output, e)).ok();
+    let mut tried = Instant::now();
     // Touches enfoncées, par contrôleur et code physique : la touche relâchée
     // est celle qui a été pressée, même si les modificateurs ont changé
     // entre-temps.
-    let mut keys: HashMap<(usize, String), Key> = HashMap::new();
+    let mut keys: HashMap<(usize, String), Held> = HashMap::new();
     let mut buttons: Vec<(usize, Button)> = Vec::new();
+    let mut repeat: Option<Repeat> = None;
 
-    for input in rx {
+    loop {
+        let input = match &repeat {
+            Some(r) => rx.recv_timeout(r.next.saturating_duration_since(Instant::now())),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
         synkeus_system::follow_input_desktop();
+        if injector.is_none() && tried.elapsed() >= INJECTOR_RETRY {
+            injector = open().ok();
+            tried = Instant::now();
+        }
         let (slot, msg) = match input {
-            Input::Event(slot, msg) => (slot, msg),
-            Input::Name(slot, name) => {
+            Ok(Input::Event(slot, msg)) => (slot, msg),
+            Ok(Input::Name(slot, name)) => {
                 let _ = marker.send(MarkerEvent::Name(slot, name));
                 continue;
             }
-            Input::Leave(slot) => {
+            Ok(Input::Leave(slot)) => {
                 let _ = marker.send(MarkerEvent::Leave(slot));
-                for (_, k) in keys.extract_if(|(s, _), _| *s == slot) {
-                    let _ = enigo.key(k, Direction::Release);
-                }
-                for (_, b) in buttons.extract_if(.., |(s, _)| *s == slot) {
-                    let _ = enigo.button(b, Direction::Release);
+                repeat = repeat.filter(|r| r.id.0 != slot);
+                let gone = keys.extract_if(|(s, _), _| *s == slot).map(|(_, k)| k).collect();
+                let released = buttons.extract_if(.., |(s, _)| *s == slot).map(|(_, b)| b).collect();
+                release_all(injector.as_mut(), gone, released);
+                continue;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if let (Some(r), Some(i)) = (&mut repeat, &mut injector) {
+                    let _ = i.press(r.held, true);
+                    r.next = Instant::now() + REPEAT_INTERVAL;
                 }
                 continue;
             }
+            Err(RecvTimeoutError::Disconnected) => break,
         };
+        let Some(injector) = &mut injector else { continue };
         let result = match msg {
             PeerMsg::MouseMove { x, y } => {
                 let Some(g) = *geometry.lock().unwrap_or_else(|e| e.into_inner()) else {
@@ -729,7 +806,7 @@ fn input_loop(
                 };
                 let px = g.x + (x.clamp(0.0, 1.0) * (g.width.saturating_sub(1)) as f32).round() as i32;
                 let py = g.y + (y.clamp(0.0, 1.0) * (g.height.saturating_sub(1)) as f32).round() as i32;
-                let moved = enigo.move_mouse(px, py, Coordinate::Abs);
+                let moved = injector.move_to(px, py);
                 let _ = marker.send(MarkerEvent::Move(slot, px, py));
                 moved
             }
@@ -745,30 +822,53 @@ fn input_loop(
                 } else {
                     buttons.retain(|x| *x != (slot, b));
                 }
-                enigo.button(b, if down { Direction::Press } else { Direction::Release })
+                injector.button(b, down)
             }
-            PeerMsg::Wheel { dx, dy } => {
-                let mut r = Ok(());
-                if dy != 0 {
-                    r = enigo.scroll(dy.clamp(-20, 20), Axis::Vertical);
+            PeerMsg::Wheel { dx, dy } => injector.wheel(dx.clamp(-20, 20), dy.clamp(-20, 20)),
+            // Combinaison réservée par Windows, qui ignore des frappes simulées.
+            PeerMsg::Key { key, down: true, .. } if key == "Delete" && injector.control_alt() => {
+                match synkeus_system::secure_attention() {
+                    Some(Err(e)) => {
+                        tracing::info!("Ctrl+Alt+Suppr : {e}");
+                        host_error(
+                            &output,
+                            "Ctrl+Alt+Suppr demande le service système de SynKeus sur cet ordinateur (Réglages → Service)."
+                                .into(),
+                        );
+                        continue;
+                    }
+                    _ => continue,
                 }
-                if dx != 0 && r.is_ok() {
-                    r = enigo.scroll(dx.clamp(-20, 20), Axis::Horizontal);
-                }
-                r
             }
-            PeerMsg::Key { key, code, down: true } => match map_key(&key) {
-                Some(k) => {
-                    // Une répétition automatique ne doit pas changer la touche mémorisée.
-                    let k = *keys.entry((slot, code)).or_insert(k);
-                    enigo.key(k, Direction::Press)
+            PeerMsg::Key { key, code, down: true } => {
+                let id = (slot, code);
+                // Une répétition ne doit ni changer la touche mémorisée, ni
+                // compter deux fois un modificateur.
+                let (held, again) = match keys.get(&id) {
+                    Some(held) => (*held, true),
+                    None => match injector.resolve(&key) {
+                        Some(held) => (held, false),
+                        None => continue,
+                    },
+                };
+                keys.insert(id.clone(), held);
+                if !SYSTEM_REPEATS && !held.is_modifier() {
+                    repeat = Some(Repeat {
+                        id,
+                        held,
+                        next: Instant::now() + REPEAT_DELAY,
+                    });
                 }
-                None => continue,
-            },
-            PeerMsg::Key { key, code, down: false } => match keys.remove(&(slot, code)).or_else(|| map_key(&key)) {
-                Some(k) => enigo.key(k, Direction::Release),
-                None => continue,
-            },
+                injector.press(held, again)
+            }
+            PeerMsg::Key { code, down: false, .. } => {
+                let id = (slot, code);
+                repeat = repeat.filter(|r| r.id != id);
+                match keys.remove(&id) {
+                    Some(held) => injector.release(held),
+                    None => continue,
+                }
+            }
             _ => continue,
         };
         if let Err(e) = result {
@@ -777,81 +877,26 @@ fn input_loop(
     }
 
     // Fin de session : rien ne doit rester enfoncé.
-    for (_, k) in keys.drain() {
-        let _ = enigo.key(k, Direction::Release);
-    }
-    for (_, b) in buttons {
-        let _ = enigo.button(b, Direction::Release);
-    }
+    release_all(
+        injector.as_mut(),
+        keys.into_values().collect(),
+        buttons.into_iter().map(|(_, b)| b).collect(),
+    );
 }
 
-/// Traduit `KeyboardEvent.key` (touche logique, selon la disposition du
-/// clavier du contrôleur) en touche à simuler.
-fn map_key(key: &str) -> Option<Key> {
-    let k = match key {
-        "Enter" => Key::Return,
-        "Backspace" => Key::Backspace,
-        "Tab" => Key::Tab,
-        "Escape" => Key::Escape,
-        " " | "Spacebar" => Key::Space,
-        "ArrowUp" => Key::UpArrow,
-        "ArrowDown" => Key::DownArrow,
-        "ArrowLeft" => Key::LeftArrow,
-        "ArrowRight" => Key::RightArrow,
-        "Home" => Key::Home,
-        "End" => Key::End,
-        "PageUp" => Key::PageUp,
-        "PageDown" => Key::PageDown,
-        "Delete" => Key::Delete,
-        "Shift" => Key::Shift,
-        "Control" => Key::Control,
-        "Alt" => Key::Alt,
-        // Touche Windows, ou Commande sous macOS.
-        "Meta" | "OS" => Key::Meta,
-        #[cfg(not(target_os = "macos"))]
-        "Insert" => Key::Insert,
-        #[cfg(not(target_os = "macos"))]
-        "PrintScreen" => Key::PrintScr,
-        #[cfg(not(target_os = "macos"))]
-        "Pause" => Key::Pause,
-        "F1" => Key::F1,
-        "F2" => Key::F2,
-        "F3" => Key::F3,
-        "F4" => Key::F4,
-        "F5" => Key::F5,
-        "F6" => Key::F6,
-        "F7" => Key::F7,
-        "F8" => Key::F8,
-        "F9" => Key::F9,
-        "F10" => Key::F10,
-        "F11" => Key::F11,
-        "F12" => Key::F12,
-        // Verrouillage majuscules, AltGr et touches mortes : le caractère
-        // final est déjà transmis tel quel par la touche suivante.
-        _ => {
-            let mut chars = key.chars();
-            match (chars.next(), chars.next()) {
-                (Some(c), None) if !c.is_control() => Key::Unicode(c),
-                _ => return None,
-            }
-        }
-    };
-    Some(k)
+fn release_all(injector: Option<&mut Injector>, keys: Vec<Held>, buttons: Vec<Button>) {
+    let Some(injector) = injector else { return };
+    for k in keys {
+        let _ = injector.release(k);
+    }
+    for b in buttons {
+        let _ = injector.button(b, false);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn keys() {
-        assert_eq!(map_key("a"), Some(Key::Unicode('a')));
-        assert_eq!(map_key("é"), Some(Key::Unicode('é')));
-        assert_eq!(map_key("Enter"), Some(Key::Return));
-        assert_eq!(map_key("Dead"), None);
-        assert_eq!(map_key("CapsLock"), None);
-        assert_eq!(map_key("AltGraph"), None);
-    }
 
     #[test]
     fn several_screens_assembled() {

@@ -7,6 +7,8 @@
 //!   installation, relancée avec les droits d'administration par l'interface.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use synkeus_core::config::{self, Config};
@@ -95,7 +97,13 @@ fn install(setup_file: &Path) -> Result<()> {
         unattended: true,
         auto_connect: true,
         close_to_tray: false,
-        download_dir: dir.join("Fichiers reçus").to_string_lossy().into_owned(),
+        // macOS : l'agent tourne sous l'identité de la personne connectée, et
+        // dépose les fichiers dans ses Téléchargements.
+        download_dir: if cfg!(target_os = "macos") {
+            String::new()
+        } else {
+            dir.join("Fichiers reçus").to_string_lossy().into_owned()
+        },
         ..setup
     };
     config::save(&dir, &cfg)?;
@@ -116,17 +124,63 @@ fn uninstall() -> Result<()> {
     Ok(())
 }
 
+/// Intervalle, au plus, entre deux vérifications de la session affichée.
+const SESSION_RECHECK: Duration = Duration::from_secs(2);
+
+fn executable_date() -> Option<std::time::SystemTime> {
+    std::env::current_exe().ok()?.metadata().ok()?.modified().ok()
+}
+
 /// Agent sans fenêtre : hôte en accès sans surveillance uniquement.
 fn run_agent(dir: &Path) -> Result<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     let core = Core::start(dir.to_path_buf(), move |e| drop(tx.send(e)), |_| {})?;
     let mut status = AgentStatus {
         status: "connecting".into(),
+        permissions: synkeus_system::permissions(false),
         ..Default::default()
     };
     machine::write_status(dir, &status);
-    core.connect_server();
-    for event in rx {
+    // macOS lance un agent dans chaque session ouverte : seul celui de la
+    // session affichée se connecte, puisqu'ils partagent le même numéro.
+    let mut active = synkeus_system::session_on_console();
+    if active {
+        core.connect_server();
+    }
+    let mut permissions = synkeus_system::permissions(active);
+    let version = executable_date();
+    loop {
+        let event = match rx.recv_timeout(SESSION_RECHECK) {
+            Ok(event) => event,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(RecvTimeoutError::Timeout) => {
+                let on_console = synkeus_system::session_on_console();
+                if on_console != active {
+                    active = on_console;
+                    if active {
+                        tracing::info!("session de nouveau affichée : connexion");
+                        core.connect_server();
+                    } else {
+                        tracing::info!("autre session affichée : déconnexion");
+                        core.disconnect_server();
+                    }
+                }
+                // Application remplacée par une autre version : launchd relance
+                // l'agent, avec la nouvelle. (Sous Windows, l'installateur
+                // s'en charge.)
+                if cfg!(target_os = "macos") && status.session.is_none() && executable_date() != version {
+                    tracing::info!("nouvelle version installée : l'agent redémarre");
+                    return Ok(());
+                }
+                let now = synkeus_system::permissions(false);
+                if active && now != permissions {
+                    permissions = now;
+                    status.permissions = now;
+                    machine::write_status(dir, &status);
+                }
+                continue;
+            }
+        };
         match event {
             Event::Registered { id } => {
                 tracing::info!("service système : numéro {id}");
@@ -165,7 +219,9 @@ fn run_agent(dir: &Path) -> Result<()> {
             }
             _ => continue,
         }
-        machine::write_status(dir, &status);
+        // L'état publié est celui de la session affichée.
+        if active {
+            machine::write_status(dir, &status);
+        }
     }
-    Ok(())
 }

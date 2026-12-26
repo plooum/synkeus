@@ -3,7 +3,6 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod agent;
-mod pointer;
 
 use std::sync::{Arc, Mutex};
 
@@ -14,7 +13,9 @@ use synkeus_system::machine;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, RunEvent, State, UserAttentionType, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_opener::OpenerExt;
 
 const TRAY_ID: &str = "synkeus";
@@ -270,6 +271,31 @@ fn request_keyframe(state: State<'_, AppState>) {
     state.core.request_keyframe();
 }
 
+/// Autorisations de confidentialité de macOS ; `None` ailleurs.
+#[tauri::command]
+fn get_permissions() -> Option<synkeus_system::Permissions> {
+    synkeus_system::permissions(false)
+}
+
+/// Demande les autorisations manquantes à macOS, et ouvre la page des
+/// Réglages Système de celle voulue (`screen` ou `input`).
+#[tauri::command]
+fn ask_permission(app: AppHandle, which: &str) -> CmdResult {
+    synkeus_system::permissions(true);
+    let page = match which {
+        "screen" => "Privacy_ScreenCapture",
+        _ => "Privacy_Accessibility",
+    };
+    let url = format!("x-apple.systempreferences:com.apple.preference.security?{page}");
+    app.opener().open_url(url, None::<&str>).map_err(err)
+}
+
+/// macOS ne donne l'autorisation d'enregistrer l'écran qu'au lancement.
+#[tauri::command]
+fn restart(app: AppHandle) {
+    app.restart();
+}
+
 /// État des services (session et système), pour l'interface.
 #[derive(Serialize)]
 struct ServiceState {
@@ -379,31 +405,6 @@ fn update_tray(app: &AppHandle, text: &str) {
 
 fn on_core_event(app: &AppHandle, event: &Event) {
     match event {
-        // Fréquent, et sans intérêt pour l'interface principale.
-        Event::ControllerPointer {
-            peer_id,
-            name,
-            color,
-            x,
-            y,
-            click,
-        } => {
-            if let Some(overlay) = app.try_state::<pointer::PointerOverlay>() {
-                overlay.moved(app, peer_id, name, color, *x, *y, *click);
-            }
-            return;
-        }
-        // Hôte : un contrôleur parti n'a plus de curseur.
-        Event::Controllers { you, list } if you.is_empty() => {
-            if let Some(overlay) = app.try_state::<pointer::PointerOverlay>() {
-                overlay.keep(&list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>());
-            }
-        }
-        Event::SessionEnded { .. } => {
-            if let Some(overlay) = app.try_state::<pointer::PointerOverlay>() {
-                overlay.end();
-            }
-        }
         Event::Registered { id } => update_tray(app, &format!("SynKeus — n° {}", format_id(id))),
         Event::IncomingRequest { .. } | Event::ChatMessage { from_me: false, .. } => {
             show_window(app);
@@ -437,7 +438,12 @@ fn on_core_event(app: &AppHandle, event: &Event) {
     let _ = app.emit("synkeus", event);
 }
 
+fn hidden(args: &[String]) -> bool {
+    args.iter().any(|a| a == synkeus_system::session::HIDDEN_ARG)
+}
+
 fn main() {
+    synkeus_system::init_process();
     let args: Vec<String> = std::env::args().collect();
     let mode = agent::mode(&args);
     let default_filter = if mode.is_some() { "info" } else { "warn,synkeus=info" };
@@ -449,12 +455,28 @@ fn main() {
         .init();
     // Modes sans fenêtre : service système, agent, installation.
     if let Some(mode) = mode {
-        std::process::exit(agent::run(mode));
+        std::process::exit(synkeus_system::run_headless(move || agent::run(mode)));
     }
     // `--hidden` : démarrage directement dans la zone de notification.
-    let start_hidden = std::env::args().any(|a| a == "--hidden");
+    let start_hidden = hidden(&args);
+    synkeus_system::stay_responsive();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Une seule SynKeus par session : relancée, elle montre sa fenêtre. Deux
+    // auraient le même numéro et se le disputeraient auprès du serveur. Avec
+    // un dossier de configuration à part, c'est un autre appareil. (macOS
+    // réactive de lui-même une application déjà lancée.)
+    #[cfg(windows)]
+    let builder = if std::env::var_os("SYNKEUS_CONFIG_DIR").is_none() {
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !hidden(&args) {
+                show_window(app);
+            }
+        }))
+    } else {
+        builder
+    };
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_state,
@@ -485,9 +507,11 @@ fn main() {
             uninstall_system_service,
             set_device_name,
             edit_address_book,
+            get_permissions,
+            ask_permission,
+            restart,
         ])
         .setup(move |app| {
-            app.manage(pointer::PointerOverlay::default());
             let handle = app.handle().clone();
             let frames: Arc<Mutex<Option<Channel<InvokeResponseBody>>>> = Arc::default();
             let frame_sink = frames.clone();
@@ -543,11 +567,7 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Seule la fenêtre principale : le repère du pointeur n'est
-            // jamais fermé par l'utilisateur.
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && window.label() == "main"
-            {
+            if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
                 if state.core.config().close_to_tray {
                     api.prevent_close();
@@ -557,6 +577,22 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("erreur au lancement de SynKeus");
+    app.run(|app, event| match event {
+        // Clic sur l'icône du Dock alors que la fenêtre est cachée.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => show_window(app),
+        // Une session en cours relâche les touches avant de disparaître.
+        RunEvent::Exit => {
+            if let Some(state) = app.try_state::<AppState>() {
+                state.core.disconnect_server();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+        _ => {}
+    });
 }

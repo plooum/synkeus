@@ -23,7 +23,7 @@ fn wait(rx: &Rx, what: &str, mut pred: impl FnMut(&'static str, &Event) -> bool)
         let left = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left) {
             Ok((who, e)) => {
-                if !matches!(e, Event::Cursor { .. } | Event::ControllerPointer { .. }) {
+                if !matches!(e, Event::Cursor { .. }) {
                     println!("  [{who}] {e:?}");
                 }
                 if pred(who, &e) {

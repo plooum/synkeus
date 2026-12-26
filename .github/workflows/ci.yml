@@ -66,6 +66,19 @@ jobs:
           fi
         shell: bash
 
+  # Traduction du clavier par l'interface.
+  js:
+    name: Clavier (JavaScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --test crates/client/tests/*.mjs
+
+  bureau:
+    name: Bureaux réels
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/bureau.yml
+
   docker:
     name: Image Docker du serveur
     runs-on: ubuntu-latest

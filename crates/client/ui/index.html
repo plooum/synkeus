@@ -56,6 +56,7 @@
             </div>
             <p id="service-id-state" class="door-text" hidden></p>
           </div>
+          <p id="permissions-note" class="door-text" hidden>macOS doit encore autoriser SynKeus à montrer l'écran et à contrôler ce Mac. <button id="permissions-open" class="btn btn-soft btn-small" type="button">Autorisations</button></p>
         </section>
 
         <section id="door-go" class="door door-go" aria-labelledby="door-go-title">
@@ -110,6 +111,29 @@
 
     <!-- ============================================================ Réglages -->
     <section id="view-settings" class="view view-settings" aria-label="Réglages" hidden>
+      <section id="permissions" class="card card-service" hidden>
+        <h2>Autorisations de macOS</h2>
+        <p class="muted">Nécessaires pour qu'on puisse vous aider sur ce Mac. Pour seulement aider quelqu'un, elles sont inutiles.</p>
+        <div class="service-row">
+          <div>
+            <strong>Enregistrement de l'écran</strong>
+            <p id="perm-screen-state" class="service-info"></p>
+          </div>
+          <button id="perm-screen" class="btn btn-secondary" type="button">Autoriser</button>
+        </div>
+        <div class="service-row">
+          <div>
+            <strong>Accessibilité (souris et clavier)</strong>
+            <p id="perm-input-state" class="service-info"></p>
+          </div>
+          <button id="perm-input" class="btn btn-secondary" type="button">Autoriser</button>
+        </div>
+        <div id="perm-restart-row" class="service-row" hidden>
+          <p class="service-info">macOS n'applique l'enregistrement de l'écran qu'au prochain lancement.</p>
+          <button id="perm-restart" class="btn btn-secondary" type="button">Relancer SynKeus</button>
+        </div>
+      </section>
+
       <section class="card">
         <h2>Cet appareil</h2>
         <form id="name-form" class="fields">
@@ -222,6 +246,7 @@
         <button id="zoom-fit" class="btn btn-ghost btn-small zoom-fit" type="button" title="Revenir à l'écran ajusté">Ajusté</button>
         <button id="zoom-in" class="btn btn-ghost btn-small" type="button" title="Zoomer" aria-label="Zoomer">+</button>
       </span>
+      <button id="viewer-cad" class="btn btn-ghost btn-small" type="button" title="Envoyer Ctrl+Alt+Suppr à l'ordinateur distant">Ctrl+Alt+Suppr</button>
       <button id="viewer-panel-toggle" class="btn btn-ghost btn-small">Discussion et fichiers <span id="unread" class="unread" hidden></span></button>
       <button id="viewer-fullscreen" class="btn btn-ghost btn-small">Plein écran</button>
       <button id="viewer-end" class="btn btn-danger btn-small">Terminer</button>
@@ -300,6 +325,7 @@
   <script src="h264.js"></script>
   <script src="zoom.js"></script>
   <script src="pointeurs.js"></script>
+  <script src="clavier.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

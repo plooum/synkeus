@@ -11,9 +11,12 @@
 //!   le serveur X le réaffiche de lui-même si la connexion se ferme, un
 //!   plantage ne le laisse donc jamais invisible. Le nom est une seconde
 //!   fenêtre du même genre, en police X du serveur (« fixed », Unicode).
-//! * Autres systèmes : non pris en charge ici.
+//! * Windows et macOS : petites fenêtres transparentes au premier plan, que
+//!   les clics traversent et que la capture d'écran ne montre pas. Le curseur
+//!   système ne peut pas y être masqué sans risque : la flèche, plus grande,
+//!   l'entoure.
 
-// Le dessin n'existe que sous Linux.
+// Chaque système n'utilise qu'une partie des outils de dessin.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 /// Flèche, en pixels à l'échelle 1 ; la pointe est le premier point. La marge
@@ -104,6 +107,11 @@ impl Marker {
         self.0.set_flash(flash);
     }
 
+    /// À appeler régulièrement (Windows : traite les messages de la fenêtre).
+    pub fn tick(&mut self) {
+        self.0.tick();
+    }
+
     /// Position actuelle du pointeur, en pixels de l'écran.
     pub fn pointer(&self) -> Option<(i32, i32)> {
         self.0.pointer()
@@ -111,7 +119,18 @@ impl Marker {
 }
 
 /// Le point (pixels à l'échelle 1) est dans la flèche ou sur son liseré.
-fn covers((px, py): (f64, f64)) -> bool {
+fn covers(p: (f64, f64)) -> bool {
+    locate(p) != Place::Outside
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Outside,
+    Outline,
+    Inside,
+}
+
+fn locate((px, py): (f64, f64)) -> Place {
     let mut inside = false;
     let mut near = false;
     for i in 0..ARROW.len() {
@@ -126,7 +145,36 @@ fn covers((px, py): (f64, f64)) -> bool {
         let (cx, cy) = (ax + t * dx - px, ay + t * dy - py);
         near |= cx * cx + cy * cy <= OUTLINE * OUTLINE;
     }
-    inside || near
+    if inside {
+        Place::Inside
+    } else if near {
+        Place::Outline
+    } else {
+        Place::Outside
+    }
+}
+
+/// Agrandissement de la flèche là où le curseur système reste visible.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+const AROUND_CURSOR: f64 = 1.7;
+
+/// Place de l'étiquette (coin haut gauche) pour une pointe en `x`, `y` : sous
+/// la flèche, ou de l'autre côté de la pointe près du bord droit ou du bas de
+/// l'écran, dont le coin opposé est en `right`, `bottom`.
+fn label_place(
+    (x, y): (i32, i32),
+    (dx, dy): (i32, i32),
+    (width, height): (i32, i32),
+    (right, bottom): (i32, i32),
+) -> (i32, i32) {
+    let flip = |tip: i32, offset: i32, size: i32, end: i32| {
+        if tip + offset + size > end {
+            tip - size - offset / 3
+        } else {
+            tip + offset
+        }
+    };
+    (flip(x, dx, width, right), flip(y, dy, height, bottom))
 }
 
 #[cfg(target_os = "linux")]
@@ -141,7 +189,7 @@ mod imp {
     };
     use x11rb::rust_connection::RustConnection;
 
-    use super::{ARROW, DARK, FLASH, LABEL_AT, SIDE, covers, rounded_rows, text_color};
+    use super::{ARROW, DARK, FLASH, LABEL_AT, SIDE, covers, label_place, rounded_rows, text_color};
 
     type Error = Box<dyn std::error::Error>;
 
@@ -470,19 +518,7 @@ mod imp {
                 .y(y - self.tip)
                 .stack_mode(StackMode::ABOVE);
             if let Some(label) = &self.label {
-                // Près du bord droit (ou du bas), le nom passe de l'autre côté de la pointe.
-                let (dx, dy) = self.label_at;
-                let (sw, sh) = self.screen_size;
-                let lx = if x + dx + label.width > sw {
-                    x - label.width - dx / 3
-                } else {
-                    x + dx
-                };
-                let ly = if y + dy + label.height > sh {
-                    y - label.height - dy / 3
-                } else {
-                    y + dy
-                };
+                let (lx, ly) = label_place((x, y), self.label_at, (label.width, label.height), self.screen_size);
                 let aux = ConfigureWindowAux::new().x(lx).y(ly).stack_mode(StackMode::ABOVE);
                 let _ = self.conn.configure_window(label.window, &aux);
             }
@@ -523,6 +559,8 @@ mod imp {
             let _ = self.conn.flush();
         }
 
+        pub fn tick(&mut self) {}
+
         pub fn pointer(&self) -> Option<(i32, i32)> {
             let r = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
             Some((r.root_x.into(), r.root_y.into()))
@@ -544,7 +582,15 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[path = "marker_windows.rs"]
+mod imp;
+
+#[cfg(target_os = "macos")]
+#[path = "marker_macos.rs"]
+mod imp;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod imp {
     pub struct Marker;
 
@@ -556,6 +602,7 @@ mod imp {
         pub fn set_hides_cursor(&mut self, _: bool) {}
         pub fn hide(&mut self) {}
         pub fn set_flash(&mut self, _: bool) {}
+        pub fn tick(&mut self) {}
         pub fn pointer(&self) -> Option<(i32, i32)> {
             None
         }
@@ -564,7 +611,7 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::{covers, label_text, rounded_rows};
+    use super::{covers, label_place, label_text, rounded_rows};
 
     #[test]
     fn arrow_shape() {
@@ -573,6 +620,14 @@ mod tests {
         assert!(covers((12.0, 23.0)), "queue");
         assert!(!covers((15.0, 5.0)), "à droite de la pointe");
         assert!(!covers((29.0, 29.0)));
+    }
+
+    #[test]
+    fn label_near_edges() {
+        let place = |x, y| label_place((x, y), (14, 20), (60, 16), (1920, 1080));
+        assert_eq!(place(100, 100), (114, 120));
+        assert_eq!(place(1900, 100), (1836, 120), "à gauche de la pointe");
+        assert_eq!(place(100, 1070), (114, 1048), "au-dessus de la pointe");
     }
 
     #[test]
