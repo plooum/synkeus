@@ -33,16 +33,18 @@ Vous hébergez vous-même le serveur relais. Les clients s'y connectent en TLS, 
 | Ordinateur contrôlé | Linux X11 | Linux Wayland | Windows | macOS |
 |---|---|---|---|---|
 | Prise en main | ✅ | ⚠️ après autorisation du bureau | ✅ | ✅ après autorisation |
-| Curseurs (ordinateur distant et contrôleurs) | ✅ | ❌ | ✅ | ✅ MACTEST |
-| Plusieurs contrôleurs à la fois | ✅ | ⚠️ sans curseurs | ✅ | ✅ MACTEST |
+| Curseurs (ordinateur distant et contrôleurs) | ✅ | ❌ | ✅ | ⚠️ à confirmer |
+| Plusieurs contrôleurs à la fois | ✅ | ⚠️ sans curseurs | ✅ | ⚠️ curseurs à confirmer |
 | Ctrl+Alt+Suppr | — | — | ✅ avec le service système | — |
-| Service système | ✅ | ❌ | ✅ | ✅ MACTEST |
+| Service système | ✅ | ❌ | ✅ | ⚠️ non testé |
 
 ## Feuille de route
 
 L'essentiel est en place. Il reste à terminer :
 
-MACROAD- [ ] **Installateurs signés** pour Windows et macOS, sans avertissement à l'ouverture
+- [ ] **macOS** : confirmer le service système, ainsi que le curseur distant et les flèches des contrôleurs pendant une session (ils s'affichent dans un essai isolé, mais manquaient lors d'un essai complet)
+- [ ] **Windows** : vérifier la reprise de l'image après une demande d'autorisation (UAC) sans le service système, et plusieurs écrans avec un affichage agrandi
+- [ ] **Installateurs signés** pour Windows et macOS, sans avertissement à l'ouverture
 - [ ] **Interface en anglais** : application, tableau de bord et script d'installation
 - [ ] **Client Android, prise en main** : contrôler un ordinateur depuis un téléphone ou une tablette, avec gestes tactiles et clavier virtuel
 - [ ] **Client Android, hôte** : partager l'écran de l'appareil et le laisser contrôler, après autorisation (capture d'écran et service d'accessibilité)

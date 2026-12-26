@@ -19,10 +19,10 @@ Compatible avec les 0.3.x à 0.9.0 (même protocole) : clients et serveur peuven
 
 **macOS**
 
-- **Curseur de l'ordinateur distant et flèches des contrôleurs**, comme sous Linux et Windows.
+- **Curseur de l'ordinateur distant et flèches des contrôleurs** (à confirmer : ils manquaient lors d'un essai complet).
 - **Frappe au clavier** : elle pouvait fermer l'application sur le Mac contrôlé.
 - **Autorisations** : l'onglet Réglages montre celles qui manquent et ouvre la bonne page de Réglages Système.
-- **Service système** : actif dès l'installation, il publie son état, reçoit les fichiers (dans les Téléchargements de la personne connectée) et suit la session affichée quand plusieurs sont ouvertes.
+- **Service système** (pas encore testé sur un vrai Mac) : actif dès l'installation, il publie son état, reçoit les fichiers (dans les Téléchargements de la personne connectée) et suit la session affichée quand plusieurs sont ouvertes.
 - L'icône du Dock rouvre la fenêtre cachée ; l'application reste joignable quand sa fenêtre est cachée.
 
 ## 0.9.0 — 2026-12-24

@@ -35,16 +35,18 @@ The interface, the scripts and the code comments are in French only for now.
 | Controlled computer | Linux X11 | Linux Wayland | Windows | macOS |
 |---|---|---|---|---|
 | Remote control | ✅ | ⚠️ once the desktop allows it | ✅ | ✅ once authorised |
-| Cursors (remote computer and controllers) | ✅ | ❌ | ✅ | ✅ MACTEST |
-| Several controllers at once | ✅ | ⚠️ no cursors | ✅ | ✅ MACTEST |
+| Cursors (remote computer and controllers) | ✅ | ❌ | ✅ | ⚠️ to be confirmed |
+| Several controllers at once | ✅ | ⚠️ no cursors | ✅ | ⚠️ cursors to be confirmed |
 | Ctrl+Alt+Del | — | — | ✅ with the system service | — |
-| System service | ✅ | ❌ | ✅ | ✅ MACTEST |
+| System service | ✅ | ❌ | ✅ | ⚠️ untested |
 
 ## Roadmap
 
 The essentials are in place. Still to be completed:
 
-MACROAD- [ ] **Signed installers** for Windows and macOS, with no warning when opened
+- [ ] **macOS**: confirm the system service, and the remote cursor and controllers' arrows during a session (they appear in an isolated test, but were missing in a full one)
+- [ ] **Windows**: check that the image resumes after a permission prompt (UAC) without the system service, and several screens with display scaling
+- [ ] **Signed installers** for Windows and macOS, with no warning when opened
 - [ ] **English interface**: application, dashboard and installation script
 - [ ] **Android client, controller**: control a computer from a phone or tablet, with touch gestures and an on-screen keyboard
 - [ ] **Android client, host**: share the device's screen and let it be controlled, once authorised (screen capture and accessibility service)
