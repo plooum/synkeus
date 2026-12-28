@@ -4,7 +4,7 @@
 //! occupe une place (`slot`) qui fixe la couleur de son curseur.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -44,8 +44,9 @@ enum Input {
     Event(usize, PeerMsg),
     /// Le contrôleur `slot` est parti : relâcher ce qu'il tenait enfoncé.
     Leave(usize),
-    /// Nom du contrôleur `slot`, affiché sous sa flèche.
-    Name(usize, String),
+    /// Nom du contrôleur `slot`, affiché sous sa flèche (`None` : pas de
+    /// flèche pour lui).
+    Arrow(usize, Option<String>),
 }
 
 /// Réglages vidéo modifiés pendant la session selon les contrôleurs.
@@ -126,11 +127,11 @@ impl HostSession {
         }
     }
 
-    /// Nom du contrôleur `slot`, à afficher sous sa flèche : avant ses
-    /// premiers mouvements.
-    pub fn name(&self, slot: usize, name: String) {
+    /// Nom du contrôleur `slot`, à afficher sous sa flèche, ou `None` pour ne
+    /// pas montrer de flèche : avant ses premiers mouvements.
+    pub fn arrow(&self, slot: usize, name: Option<String>) {
         if let Some(tx) = &self.input_tx {
-            let _ = tx.send(Input::Name(slot, name));
+            let _ = tx.send(Input::Arrow(slot, name));
         }
     }
 
@@ -764,6 +765,8 @@ fn input_loop(
     let mut keys: HashMap<(usize, String), Held> = HashMap::new();
     let mut buttons: Vec<(usize, Button)> = Vec::new();
     let mut repeat: Option<Repeat> = None;
+    // Contrôleurs dont la flèche n'est pas montrée.
+    let mut hidden: HashSet<usize> = HashSet::new();
 
     loop {
         let input = match &repeat {
@@ -777,12 +780,19 @@ fn input_loop(
         }
         let (slot, msg) = match input {
             Ok(Input::Event(slot, msg)) => (slot, msg),
-            Ok(Input::Name(slot, name)) => {
-                let _ = marker.send(MarkerEvent::Name(slot, name));
+            Ok(Input::Arrow(slot, name)) => {
+                match name {
+                    Some(name) => {
+                        hidden.remove(&slot);
+                        let _ = marker.send(MarkerEvent::Name(slot, name));
+                    }
+                    None => drop(hidden.insert(slot)),
+                }
                 continue;
             }
             Ok(Input::Leave(slot)) => {
                 let _ = marker.send(MarkerEvent::Leave(slot));
+                hidden.remove(&slot);
                 repeat = repeat.filter(|r| r.id.0 != slot);
                 let gone = keys.extract_if(|(s, _), _| *s == slot).map(|(_, k)| k).collect();
                 let released = buttons.extract_if(.., |(s, _)| *s == slot).map(|(_, b)| b).collect();
@@ -807,7 +817,9 @@ fn input_loop(
                 let px = g.x + (x.clamp(0.0, 1.0) * (g.width.saturating_sub(1)) as f32).round() as i32;
                 let py = g.y + (y.clamp(0.0, 1.0) * (g.height.saturating_sub(1)) as f32).round() as i32;
                 let moved = injector.move_to(px, py);
-                let _ = marker.send(MarkerEvent::Move(slot, px, py));
+                if !hidden.contains(&slot) {
+                    let _ = marker.send(MarkerEvent::Move(slot, px, py));
+                }
                 moved
             }
             PeerMsg::MouseButton { button, down } => {
@@ -817,7 +829,9 @@ fn input_loop(
                     MouseButton::Right => Button::Right,
                 };
                 if down {
-                    let _ = marker.send(MarkerEvent::Click(slot));
+                    if !hidden.contains(&slot) {
+                        let _ = marker.send(MarkerEvent::Click(slot));
+                    }
                     buttons.push((slot, b));
                 } else {
                     buttons.retain(|x| *x != (slot, b));

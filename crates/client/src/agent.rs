@@ -4,7 +4,9 @@
 //! * `--agent --config-dir <dossier>` : agent, lancé par le superviseur dans
 //!   la session graphique active ;
 //! * `--install-system-service <fichier>` / `--uninstall-system-service` :
-//!   installation, relancée avec les droits d'administration par l'interface.
+//!   installation, relancée avec les droits d'administration par l'interface ;
+//! * `--system-service-cursors <hide|show>` : réglage du service installé
+//!   (mêmes droits).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
@@ -17,6 +19,7 @@ use synkeus_system::machine::{self, AgentStatus};
 
 pub const INSTALL_ARG: &str = "--install-system-service";
 pub const UNINSTALL_ARG: &str = "--uninstall-system-service";
+pub const CURSORS_ARG: &str = "--system-service-cursors";
 
 /// Mode demandé sur la ligne de commande, s'il ne s'agit pas de l'interface.
 pub enum Mode {
@@ -24,6 +27,8 @@ pub enum Mode {
     Agent(PathBuf),
     Install(PathBuf),
     Uninstall,
+    /// Cacher les flèches des contrôleurs sur l'écran.
+    HideCursors(bool),
 }
 
 pub fn mode(args: &[String]) -> Option<Mode> {
@@ -43,7 +48,7 @@ pub fn mode(args: &[String]) -> Option<Mode> {
     } else if args.iter().any(|a| a == UNINSTALL_ARG) {
         Some(Mode::Uninstall)
     } else {
-        None
+        value(CURSORS_ARG).map(|choice| Mode::HideCursors(choice.as_os_str() != "show"))
     }
 }
 
@@ -56,6 +61,7 @@ pub fn run(mode: Mode) -> i32 {
         Mode::Agent(dir) => run_agent(&dir),
         Mode::Install(file) => install(&file),
         Mode::Uninstall => uninstall(),
+        Mode::HideCursors(hide) => set_hide_cursors(hide),
     };
     match result {
         Ok(()) => 0,
@@ -68,8 +74,11 @@ pub fn run(mode: Mode) -> i32 {
 }
 
 /// Réglages transmis par l'interface à l'installation privilégiée.
-pub fn setup_for_machine(user: &Config) -> Config {
+/// `hide_cursors` : choix fait pour le service, distinct de celui de
+/// l'application.
+pub fn setup_for_machine(user: &Config, hide_cursors: bool) -> Config {
     Config {
+        hide_cursors: Some(hide_cursors),
         server_address: user.server_address.clone(),
         server_key: user.server_key.clone(),
         trusted_certificates: user.trusted_certificates.clone(),
@@ -111,6 +120,18 @@ fn install(setup_file: &Path) -> Result<()> {
     machine::install(&exe)
 }
 
+/// Réglage des flèches du service installé (droits d'administration) : le
+/// reste de sa configuration ne change pas. Le service redémarre pour en
+/// tenir compte.
+fn set_hide_cursors(hide: bool) -> Result<()> {
+    anyhow::ensure!(machine::status().installed, "le service système n'est pas installé");
+    let dir = machine::prepare_config_dir()?;
+    let mut cfg = config::load(&dir)?;
+    cfg.hide_cursors = Some(hide);
+    config::save(&dir, &cfg)?;
+    machine::install(&synkeus_system::current_exe()?)
+}
+
 /// Désinstallation (droits d'administration). Le numéro du service tient à
 /// sa clé d'appareil : seule elle est gardée, pour qu'une réinstallation
 /// (mise à jour de Synkeus, par exemple) retrouve le même numéro et que les
@@ -135,8 +156,10 @@ fn executable_date() -> Option<std::time::SystemTime> {
 fn run_agent(dir: &Path) -> Result<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     let core = Core::start(dir.to_path_buf(), move |e| drop(tx.send(e)), |_| {})?;
+    core.set_system_service();
     let mut status = AgentStatus {
         status: "connecting".into(),
+        hide_cursors: Some(core.hides_cursors()),
         permissions: synkeus_system::permissions(false),
         ..Default::default()
     };

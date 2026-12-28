@@ -34,6 +34,7 @@ struct UiConfig {
     last_remote_id: String,
     unattended: bool,
     has_unattended_password: bool,
+    hide_cursors: bool,
     share_clipboard: bool,
     download_dir: String,
     /// Nom choisi pour cet appareil (vide : nom de l'ordinateur).
@@ -59,6 +60,7 @@ fn err(e: impl std::fmt::Display) -> String {
 #[tauri::command]
 fn get_state(state: State<'_, AppState>) -> UiState {
     let c = state.core.config();
+    let hide_cursors = c.hides_cursors(false);
     UiState {
         version: env!("CARGO_PKG_VERSION"),
         config: UiConfig {
@@ -68,6 +70,7 @@ fn get_state(state: State<'_, AppState>) -> UiState {
             last_remote_id: c.last_remote_id,
             unattended: c.unattended,
             has_unattended_password: !c.unattended_password_hash.is_empty(),
+            hide_cursors,
             share_clipboard: c.share_clipboard,
             download_dir: state.core.download_dir().to_string_lossy().into_owned(),
             device_name: c.device_name,
@@ -167,6 +170,16 @@ fn send_input(state: State<'_, AppState>, msg: PeerMsg) {
 #[tauri::command]
 fn set_unattended(state: State<'_, AppState>, enabled: bool, password: Option<String>) -> CmdResult {
     state.core.set_unattended(enabled, password.as_deref()).map_err(err)
+}
+
+/// Accès sans surveillance : montrer ou non les flèches des contrôleurs.
+#[tauri::command]
+fn set_hide_cursors(state: State<'_, AppState>, enabled: bool) -> CmdResult {
+    state
+        .core
+        .update_config(|c| c.hide_cursors = Some(enabled))
+        .map(|_| ())
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -329,7 +342,7 @@ fn set_session_service(enabled: bool) -> CmdResult<ServiceState> {
 /// certificat, mot de passe d'accès sans surveillance) sont transmis à
 /// l'installation, relancée avec les droits d'administration.
 #[tauri::command]
-async fn install_system_service(state: State<'_, AppState>) -> CmdResult<ServiceState> {
+async fn install_system_service(state: State<'_, AppState>, hide_cursors: bool) -> CmdResult<ServiceState> {
     let cfg = state.core.config();
     if cfg.server_address.trim().is_empty() {
         return Err("Indiquez d'abord l'adresse du serveur.".into());
@@ -349,7 +362,7 @@ async fn install_system_service(state: State<'_, AppState>) -> CmdResult<Service
     }
     let exe = synkeus_system::current_exe().map_err(err)?;
     machine::check_executable(&exe).map_err(|e| format!("{e:#}."))?;
-    let setup = serde_json::to_vec(&agent::setup_for_machine(&cfg)).map_err(err)?;
+    let setup = serde_json::to_vec(&agent::setup_for_machine(&cfg, hide_cursors)).map_err(err)?;
     let path = std::env::temp_dir().join(format!("synkeus-installation-{}.json", std::process::id()));
     write_private(&path, &setup).map_err(err)?;
     let args = vec![agent::INSTALL_ARG.to_string(), path.to_string_lossy().into_owned()];
@@ -358,6 +371,21 @@ async fn install_system_service(state: State<'_, AppState>) -> CmdResult<Service
     result
         .map_err(err)?
         .map_err(|e| format!("Installation du service système : {e:#}."))?;
+    Ok(get_service_state())
+}
+
+/// Montre ou cache les flèches des contrôleurs du service déjà installé.
+#[tauri::command]
+async fn set_system_service_cursors(hide: bool) -> CmdResult<ServiceState> {
+    let exe = synkeus_system::current_exe().map_err(err)?;
+    let args = vec![
+        agent::CURSORS_ARG.to_string(),
+        if hide { "hide" } else { "show" }.to_string(),
+    ];
+    tokio::task::spawn_blocking(move || machine::run_elevated(&exe, &args))
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("Réglage du service système : {e:#}."))?;
     Ok(get_service_state())
 }
 
@@ -492,6 +520,8 @@ fn main() {
             end_controller,
             send_input,
             set_unattended,
+            set_hide_cursors,
+            set_system_service_cursors,
             subscribe_frames,
             send_chat,
             send_files,

@@ -57,6 +57,9 @@ pub struct AgentStatus {
     /// macOS : autorisations de confidentialité de l'agent.
     #[serde(default)]
     pub permissions: Option<crate::Permissions>,
+    /// Les flèches des contrôleurs sont cachées (`None` : version précédente).
+    #[serde(default)]
+    pub hide_cursors: Option<bool>,
 }
 
 /// Enregistre l'état de l'agent (lisible par tous les utilisateurs).

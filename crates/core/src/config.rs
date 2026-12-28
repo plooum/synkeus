@@ -31,6 +31,11 @@ pub struct Config {
     pub unattended: bool,
     /// Empreinte Argon2 du mot de passe d'accès sans surveillance.
     pub unattended_password_hash: String,
+    /// Accès sans surveillance : ne pas montrer sur cet écran la flèche
+    /// colorée des contrôleurs entrés avec le mot de passe. Non choisi :
+    /// cachée par le service système, montrée par l'application.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_cursors: Option<bool>,
     /// Clé secrète de cet appareil : le serveur lui associe toujours le même numéro.
     pub device_key: String,
     /// Certificats approuvés manuellement : « hôte:port » → empreinte SHA-256.
@@ -50,6 +55,12 @@ impl Config {
     pub fn device_name(&self) -> String {
         let chosen = synkeus_proto::clean_name(&self.device_name);
         if chosen.is_empty() { host_name() } else { chosen }
+    }
+
+    /// Cacher la flèche d'un contrôleur entré avec le mot de passe d'accès ?
+    /// `service` : l'hôte est le service système.
+    pub fn hides_cursors(&self, service: bool) -> bool {
+        self.hide_cursors.unwrap_or(service)
     }
 }
 
@@ -98,6 +109,7 @@ impl Default for Config {
             last_remote_id: String::new(),
             unattended: false,
             unattended_password_hash: String::new(),
+            hide_cursors: None,
             device_key: String::new(),
             trusted_certificates: BTreeMap::new(),
             video: VideoSettings::default(),
@@ -211,6 +223,23 @@ mod tests {
         save(&dir, &changed).unwrap();
         assert_eq!(load(&dir).unwrap(), changed);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cursors_hidden_by_default_for_the_service_only() {
+        // Configuration d'une version précédente : rien n'a été choisi.
+        let old: Config = toml::from_str("unattended = true").unwrap();
+        assert!(old.hides_cursors(true), "service système");
+        assert!(!old.hides_cursors(false), "application");
+        // Un choix l'emporte, et survit à l'enregistrement.
+        for choice in [true, false] {
+            let cfg = Config {
+                hide_cursors: Some(choice),
+                ..Config::default()
+            };
+            let read: Config = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+            assert_eq!((read.hides_cursors(true), read.hides_cursors(false)), (choice, choice));
+        }
     }
 
     #[test]

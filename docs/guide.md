@@ -114,6 +114,7 @@ Pour s'y connecter, ouvrez **Mot de passe d'accès** sous le numéro, dans **Aid
 ### Autres réglages utiles
 
 - **Nom de cet appareil** : ce que voit l'autre personne.
+- **Cacher les curseurs colorés** : quand quelqu'un entre avec le mot de passe d'accès, sa flèche colorée n'apparaît pas sur l'écran de l'ordinateur contrôlé. Un réglage pour l'application (flèches montrées par défaut), un autre pour le service système (cachées par défaut).
 - **Rester actif après la fermeture** : la fenêtre se ferme, SynKeus reste dans la zone de notification.
 - Onglet **Ordinateurs** : les ordinateurs déjà contrôlés, à nommer et à ranger en groupes.
 

@@ -263,6 +263,8 @@ pub(crate) struct Shared {
     lockout: Mutex<access::Lockout>,
     /// Formats vidéo que l'interface sait décoder (« h264 »).
     video_codecs: Mutex<Vec<String>>,
+    /// Ce client est le service système (agent sans fenêtre).
+    system_service: AtomicBool,
     on_event: EventFn,
     on_frame: FrameFn,
 }
@@ -294,6 +296,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    fn hides_cursors(&self) -> bool {
+        lock(&self.config).hides_cursors(self.system_service.load(Ordering::Relaxed))
+    }
+
     fn update_config(&self, f: impl FnOnce(&mut Config)) -> Result<Config> {
         let mut cfg = lock(&self.config);
         let mut next = cfg.clone();
@@ -429,6 +435,7 @@ impl Core {
             }),
             lockout: Mutex::new(access::Lockout::default()),
             video_codecs: Mutex::new(Vec::new()),
+            system_service: AtomicBool::new(false),
             on_event: Box::new(on_event),
             on_frame: Box::new(on_frame),
         });
@@ -495,6 +502,17 @@ impl Core {
 
     pub fn snapshot(&self) -> Snapshot {
         lock(&self.shared.snapshot).clone()
+    }
+
+    /// Ce client est le service système : ses réglages par défaut s'appliquent.
+    pub fn set_system_service(&self) {
+        self.shared.system_service.store(true, Ordering::Relaxed);
+    }
+
+    /// Les flèches des contrôleurs entrés avec le mot de passe d'accès sont
+    /// cachées sur cet écran.
+    pub fn hides_cursors(&self) -> bool {
+        self.shared.hides_cursors()
     }
 
     /// Active ou désactive l'accès sans surveillance. Un mot de passe d'au
@@ -966,6 +984,8 @@ struct Peer {
     pointer: Option<(f32, f32)>,
     /// Hôte : son nom a été donné à sa flèche sur l'écran.
     named: bool,
+    /// Hôte : entré avec le mot de passe d'accès (sans surveillance).
+    unattended: bool,
 }
 
 impl Peer {
@@ -1806,7 +1826,8 @@ impl Conn {
             | PeerMsg::Key { .. }) => {
                 let Some(h) = &session.host else { return };
                 if !peer.named {
-                    h.name(peer.slot, peer.label(from));
+                    let hide = peer.unattended && self.shared.hides_cursors();
+                    h.arrow(peer.slot, (!hide).then(|| peer.label(from)));
                     peer.named = true;
                 }
                 if let PeerMsg::MouseMove { x, y } = input {
@@ -1908,6 +1929,7 @@ impl Conn {
                 };
                 let sas = established.sas.clone();
                 let peer = Peer {
+                    unattended: established.password,
                     cipher: established.cipher,
                     name: peer_name.clone(),
                     sas: sas.clone(),

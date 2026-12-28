@@ -35,6 +35,36 @@ fn wait(rx: &Rx, what: &str, mut pred: impl FnMut(&'static str, &Event) -> bool)
     }
 }
 
+/// Fenêtres des contrôleurs sur l'écran de l'hôte (pour chacun, sa flèche et
+/// son nom) : celles, visibles, que le gestionnaire de fenêtres ignore. Sur un
+/// écran virtuel, il n'y en a pas d'autres.
+#[cfg(target_os = "linux")]
+fn arrows() -> anyhow::Result<usize> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt, MapState};
+    let (conn, screen) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen].root;
+    let mut shown = 0;
+    for window in conn.query_tree(root)?.reply()?.children {
+        // Une fenêtre peut disparaître entre-temps.
+        if let Ok(a) = conn.get_window_attributes(window)?.reply() {
+            shown += usize::from(a.override_redirect && a.map_state == MapState::VIEWABLE);
+        }
+    }
+    Ok(shown)
+}
+
+/// Fait bouger le pointeur de `who` : sa flèche doit apparaître, ou non.
+#[cfg(target_os = "linux")]
+fn expect_arrow(who: &Core, expected: bool, what: &str) -> anyhow::Result<()> {
+    who.send_input(PeerMsg::MouseMove { x: 0.4, y: 0.4 });
+    std::thread::sleep(Duration::from_millis(700));
+    let windows = arrows()?;
+    assert_eq!(windows > 0, expected, "{what} : {windows} fenêtre(s) à l'écran");
+    println!("→ {what} ({windows} fenêtre(s))");
+    Ok(())
+}
+
 /// Attend deux événements, dans n'importe quel ordre.
 fn wait_both(
     rx: &Rx,
@@ -173,6 +203,8 @@ fn main() -> anyhow::Result<()> {
                 if *you == b_id && list.iter().any(|c| c.id == a_id && c.pointer == Some((0.25, 0.75))))
     });
     println!("→ B voit le pointeur de A");
+    #[cfg(target_os = "linux")]
+    expect_arrow(&a, true, "flèche de A montrée par défaut")?;
 
     // Discussion : de A vers l'hôte et B, avec son nom.
     a.send_chat("Bonjour à tous");
@@ -234,12 +266,17 @@ fn main() -> anyhow::Result<()> {
     wait_frames(&frames_b, "B reçoit toujours l'écran", |(j, _)| j > jb + 1);
     println!("→ A déconnecté par l'hôte, B continue");
 
+    // Flèches cachées : pour les contrôleurs qui entrent ensuite.
+    host.update_config(|c| c.hide_cursors = Some(true))?;
+
     // A revient (il retrouve une couleur libre), puis B part.
     std::thread::sleep(Duration::from_millis(2100));
     a.request_session(&host_id, Some("motdepasse-test".into()));
     wait(&rx, "retour de A", |who, e| {
         who == "A" && matches!(e, Event::SessionStarted { role: Role::Viewer, .. })
     });
+    #[cfg(target_os = "linux")]
+    expect_arrow(&a, false, "A est revenu, sa flèche reste cachée")?;
     // Un Controllers à un seul (A) peut aussi précéder l'annonce vidéo de A :
     // on attend le départ de B lui-même.
     b.end_session();
