@@ -1,18 +1,18 @@
-# Compilation macOS sur un GitLab auto-hébergé, en complément de GitHub Actions
-# (.github/workflows) : les machines macOS de GitHub manquent souvent. Linux et
-# Windows restent sur GitHub.
+# Compilation et tests sur un GitLab auto-hébergé, avec les mêmes contrôles et
+# les mêmes fichiers que GitHub Actions (.github/workflows).
 #
-# Le runner (étiquette « macos ») est une machine macOS Intel avec un exécuteur
-# « shell » : Rust, Node et les outils en ligne de commande d'Apple y sont déjà
-# installés. Les binaires pour puce Apple y sont compilés, pas exécutés.
+# Deux runners :
+# * « linux » : exécuteur docker, dans l'image de .gitlab/linux.Dockerfile
+#   (à reconstruire sur la machine du runner quand ce fichier change) ;
+# * « macos » : machine macOS Intel, exécuteur shell. Rust, Node et les outils
+#   en ligne de commande d'Apple y sont déjà installés. Les binaires pour puce
+#   Apple y sont compilés, pas exécutés.
 
 stages:
   - verification
   - paquets
 
 default:
-  tags:
-    - macos
   before_script:
     - rustc --version && node --version
 
@@ -21,27 +21,99 @@ variables:
   # Garde target/ d'une tâche à l'autre : les dépendances ne sont pas recompilées.
   GIT_CLEAN_FLAGS: -ffdx -e target/
 
-# Les mêmes vérifications que ci-macos.yml.
-verification:
+.linux:
+  tags: [linux]
+  image: localhost/synkeus-linux:latest
+
+.macos:
+  tags: [macos]
+
+# À chaque étiquette vX.Y.Z, ou à la main sur une branche.
+.paquets:
+  stage: paquets
+  timeout: 1h
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d/
+    - if: $CI_COMMIT_BRANCH
+      when: manual
+      allow_failure: true
+  artifacts:
+    name: synkeus-$CI_COMMIT_REF_SLUG-$CI_JOB_NAME_SLUG
+    paths:
+      - dist/
+    expire_in: 30 days
+
+formatage:
+  extends: .linux
+  stage: verification
+  script:
+    - cargo fmt --all --check
+    - node --test crates/client/tests/*.mjs
+
+verification linux:
+  extends: .linux
+  stage: verification
+  timeout: 1h
+  script:
+    - cargo clippy --workspace --all-targets --locked -- -D warnings
+    - cargo test --workspace --exclude synkeus-client --locked
+
+# Tests du code propre au système seulement, comme dans ci-macos.yml.
+verification macos:
+  extends: .macos
   stage: verification
   timeout: 1h
   script:
     - cargo clippy --workspace --all-targets --locked -- -D warnings
     - cargo test -p synkeus-system -p synkeus-proto --locked
 
-# Les mêmes fichiers que le groupe macOS de release.yml : à chaque étiquette
-# vX.Y.Z, ou à la main sur une branche.
-paquets:
-  stage: paquets
-  timeout: 1h
+paquets linux:
+  extends: [.linux, .paquets]
+  variables:
+    TARGET: x86_64-unknown-linux-gnu
+  script:
+    - (cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --target "$TARGET")
+    - cargo build --release --locked -p synkeus-server --target "$TARGET"
+    - |
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      out="target/$TARGET/release"
+      name="synkeus-server-$version-$TARGET"
+      rm -rf dist && mkdir -p "dist/$name"
+      # target/ est gardé : seuls les paquets de cette version sont pris.
+      find "$out/bundle" -maxdepth 2 -type f -name "*$version*" \
+        \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} dist/ \;
+      cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$out/synkeus-server" "dist/$name"/
+      tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
+      (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
+
+# Binaire statique (musl), indépendant de la glibc : pour les distributions
+# anciennes. Compilé sous Alpine, où musl est la bibliothèque C native.
+serveur linux statique:
+  extends: [.linux, .paquets]
+  image: docker.io/library/rust:1-alpine
+  variables:
+    TARGET: x86_64-unknown-linux-musl
+    CARGO_TARGET_DIR: target/x86_64-unknown-linux-musl
+  before_script:
+    - apk add --no-cache musl-dev perl make cmake file
+  script:
+    - cargo build --release --locked -p synkeus-server
+    - |
+      bin="$CARGO_TARGET_DIR/release/synkeus-server"
+      file "$bin" | tee /tmp/info
+      grep -qE 'static(ally|-pie) linked' /tmp/info || { echo "le binaire n'est pas statique"; exit 1; }
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      name="synkeus-server-$version-$TARGET"
+      rm -rf dist && mkdir -p "dist/$name"
+      cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$bin" "dist/$name"/
+      tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
+      (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
+
+paquets macos:
+  extends: [.macos, .paquets]
   parallel:
     matrix:
       - TARGET: [x86_64-apple-darwin, aarch64-apple-darwin]
-  rules:
-    - if: $CI_COMMIT_TAG =~ /^v\d/
-    - if: $CI_COMMIT_BRANCH
-      when: manual
-      allow_failure: true
   script:
     # Avec CI=true (posé par GitLab), Tauri saute la mise en page du .dmg par le Finder.
     - (cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --target "$TARGET")
@@ -55,8 +127,3 @@ paquets:
       cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$out/synkeus-server" "dist/$name"/
       tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
       (cd dist && shasum -a 256 * | tee "SHA256SUMS-$TARGET.txt")
-  artifacts:
-    name: synkeus-$CI_COMMIT_REF_SLUG-$TARGET
-    paths:
-      - dist/
-    expire_in: 30 days
