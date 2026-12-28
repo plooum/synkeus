@@ -1,0 +1,62 @@
+# Compilation macOS sur un GitLab auto-hébergé, en complément de GitHub Actions
+# (.github/workflows) : les machines macOS de GitHub manquent souvent. Linux et
+# Windows restent sur GitHub.
+#
+# Le runner (étiquette « macos ») est une machine macOS Intel avec un exécuteur
+# « shell » : Rust, Node et les outils en ligne de commande d'Apple y sont déjà
+# installés. Les binaires pour puce Apple y sont compilés, pas exécutés.
+
+stages:
+  - verification
+  - paquets
+
+default:
+  tags:
+    - macos
+  before_script:
+    - rustc --version && node --version
+
+variables:
+  CARGO_TERM_COLOR: always
+  # Garde target/ d'une tâche à l'autre : les dépendances ne sont pas recompilées.
+  GIT_CLEAN_FLAGS: -ffdx -e target/
+
+# Les mêmes vérifications que ci-macos.yml.
+verification:
+  stage: verification
+  timeout: 1h
+  script:
+    - cargo clippy --workspace --all-targets --locked -- -D warnings
+    - cargo test -p synkeus-system -p synkeus-proto --locked
+
+# Les mêmes fichiers que le groupe macOS de release.yml : à chaque étiquette
+# vX.Y.Z, ou à la main sur une branche.
+paquets:
+  stage: paquets
+  timeout: 1h
+  parallel:
+    matrix:
+      - TARGET: [x86_64-apple-darwin, aarch64-apple-darwin]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d/
+    - if: $CI_COMMIT_BRANCH
+      when: manual
+      allow_failure: true
+  script:
+    # Avec CI=true (posé par GitLab), Tauri saute la mise en page du .dmg par le Finder.
+    - (cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --target "$TARGET")
+    - cargo build --release --locked -p synkeus-server --target "$TARGET"
+    - |
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      out="target/$TARGET/release"
+      name="synkeus-server-$version-$TARGET"
+      rm -rf dist && mkdir -p "dist/$name"
+      cp "$out"/bundle/dmg/Synkeus_"$version"_*.dmg dist/
+      cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$out/synkeus-server" "dist/$name"/
+      tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
+      (cd dist && shasum -a 256 * | tee "SHA256SUMS-$TARGET.txt")
+  artifacts:
+    name: synkeus-$CI_COMMIT_REF_SLUG-$TARGET
+    paths:
+      - dist/
+    expire_in: 30 days
