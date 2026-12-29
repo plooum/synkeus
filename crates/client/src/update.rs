@@ -13,7 +13,9 @@ use anyhow::{Context, Result};
 use synkeus_core::Core;
 use synkeus_core::update::{self, CURRENT};
 use synkeus_system::update as system;
-use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(not(windows))]
+use tauri::Emitter;
+use tauri::{AppHandle, Manager, State};
 
 use crate::commands::{self, AppState, CmdResult, err};
 
@@ -54,7 +56,7 @@ fn install(dir: &Path) -> Result<()> {
 /// Télécharge et installe la nouvelle version, puis relance l'application.
 #[tauri::command]
 pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> CmdResult {
-    let dir = synkeus_core::config::default_dir().join("mise-a-jour");
+    let dir = synkeus_core::config::default_dir().join(DOWNLOAD_DIR);
     commands::download_update(&app, &state, &dir).await?;
     let from = dir.clone();
     let result = tokio::task::spawn_blocking(move || install(&from)).await.map_err(err)?;
@@ -111,18 +113,21 @@ fn window_visible(app: &AppHandle) -> bool {
         .is_some_and(|w| w.is_visible().unwrap_or(true))
 }
 
-fn executable_date() -> Option<SystemTime> {
-    std::fs::metadata(synkeus_system::current_exe().ok()?)
-        .ok()?
-        .modified()
-        .ok()
+#[cfg(not(windows))]
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
 }
 
 /// Suit les remplacements de l'application faits sans elle : par le service
 /// système, ou par le gestionnaire de paquets.
 pub fn watch(app: AppHandle) {
     std::thread::spawn(move || {
-        let installed = executable_date();
+        // Cherché une seule fois : sous Linux, le chemin d'un programme
+        // remplacé pendant qu'il tourne n'existe plus.
+        #[cfg(not(windows))]
+        let exe = synkeus_system::current_exe().unwrap_or_default();
+        #[cfg(not(windows))]
+        let installed = modified(&exe);
         loop {
             std::thread::sleep(Duration::from_secs(2));
             let Some(state) = app.try_state::<AppState>() else {
@@ -132,14 +137,13 @@ pub fn watch(app: AppHandle) {
             system::hold(session);
             #[cfg(windows)]
             {
-                let _ = installed;
                 // L'installateur attend que l'application se ferme.
                 if system::pending() {
                     return leave(&app);
                 }
             }
             #[cfg(not(windows))]
-            if !session && executable_date().is_some_and(|now| Some(now) != installed) {
+            if !session && modified(&exe).is_some_and(|now| Some(now) != installed) {
                 if !window_visible(&app) {
                     return leave(&app);
                 }
@@ -158,6 +162,7 @@ const FIRST_CHECK: Duration = Duration::from_secs(120);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 /// Délai avant de retenter une version dont l'installation n'a pas abouti.
 const RETRY: Duration = Duration::from_secs(24 * 3600);
+const DOWNLOAD_DIR: &str = "mise-a-jour";
 const ATTEMPT_FILE: &str = "mise-a-jour.txt";
 
 /// Mises à jour installées par le service lui-même, si l'option est choisie.
@@ -172,6 +177,8 @@ pub struct Automatic {
 
 impl Automatic {
     pub fn new(dir: &Path) -> Self {
+        // Reste de la mise à jour précédente, déjà recopié pour l'installation.
+        let _ = std::fs::remove_dir_all(dir.join(DOWNLOAD_DIR));
         Self {
             dir: dir.to_path_buf(),
             next: Instant::now() + FIRST_CHECK,
@@ -181,7 +188,7 @@ impl Automatic {
     }
 
     fn files(&self) -> PathBuf {
-        self.dir.join("mise-a-jour")
+        self.dir.join(DOWNLOAD_DIR)
     }
 
     /// À appeler régulièrement. `busy` : l'agent est en session.
