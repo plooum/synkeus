@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use synkeus_core::Core;
@@ -114,7 +114,7 @@ fn window_visible(app: &AppHandle) -> bool {
 }
 
 #[cfg(not(windows))]
-fn modified(path: &Path) -> Option<SystemTime> {
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
 }
 
@@ -271,7 +271,7 @@ mod tests {
         std::fs::write(&file, "0.11.0").unwrap();
         assert!(recently_tried(&file, "0.11.0"));
         assert!(!recently_tried(&file, "0.11.1"), "la suivante, elle, est essayée");
-        let old = SystemTime::now() - RETRY - Duration::from_secs(1);
+        let old = std::time::SystemTime::now() - RETRY - Duration::from_secs(1);
         std::fs::File::options()
             .write(true)
             .open(&file)
