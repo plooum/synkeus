@@ -4438,6 +4438,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "synkeus-mobile"
+version = "0.10.0"
+dependencies = [
+ "jni",
+ "serde",
+ "synkeus-core",
+ "synkeus-proto",
+ "synkeus-system",
+ "tauri",
+ "tauri-build",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "synkeus-proto"
 version = "0.10.0"
 dependencies = [
@@ -4479,6 +4495,7 @@ dependencies = [
  "anyhow",
  "block2",
  "dispatch2",
+ "jni",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

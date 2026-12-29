@@ -1,0 +1,29 @@
+[package]
+name = "synkeus-mobile"
+description = "Client Synkeus pour Android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "synkeus_mobile_lib"
+crate-type = ["cdylib"]
+# Rien à essayer hors d'un appareil.
+test = false
+doctest = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+# Sur un ordinateur, ce crate est vide : `cargo … --workspace` ne compile rien de plus.
+[target.'cfg(target_os = "android")'.dependencies]
+synkeus-core.workspace = true
+synkeus-proto.workspace = true
+synkeus-system.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tauri = "2"
+jni = "0.21"

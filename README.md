@@ -7,7 +7,7 @@
 [![CI](https://github.com/plooum/synkeus/actions/workflows/ci.yml/badge.svg)](https://github.com/plooum/synkeus/actions/workflows/ci.yml)
 [![Dernière version](https://img.shields.io/github/v/release/plooum/synkeus?label=version)](https://github.com/plooum/synkeus/releases/latest)
 
-**Prise en main à distance, libre et auto-hébergée**, pour Linux, Windows et macOS.
+**Prise en main à distance, libre et auto-hébergée**, pour Linux, Windows, macOS et Android.
 
 Vous hébergez vous-même le serveur relais. Les clients s'y connectent en TLS, reçoivent un numéro facile à retenir, et chacun peut prendre la main sur un autre appareil en saisissant son numéro.
 
@@ -30,13 +30,13 @@ Vous hébergez vous-même le serveur relais. Les clients s'y connectent en TLS, 
 
 ### Selon le système
 
-| Ordinateur contrôlé | Linux X11 | Linux Wayland | Windows | macOS |
-|---|---|---|---|---|
-| Prise en main | ✅ | ⚠️ après autorisation du bureau | ✅ | ✅ après autorisation |
-| Curseurs (ordinateur distant et contrôleurs) | ✅ | ❌ | ✅ | ✅ |
-| Plusieurs contrôleurs à la fois | ✅ | ⚠️ sans curseurs | ✅ | ✅ |
-| Ctrl+Alt+Suppr | — | — | ✅ avec le service système | — |
-| Service système | ✅ | ❌ | ✅ | ✅ |
+| Appareil contrôlé | Linux X11 | Linux Wayland | Windows | macOS | Android |
+|---|---|---|---|---|---|
+| Prise en main | ✅ | ⚠️ après autorisation du bureau | ✅ | ✅ après autorisation | ✅ partage accepté sur l'appareil |
+| Curseurs (appareil distant et contrôleurs) | ✅ | ❌ | ✅ | ✅ | ❌ |
+| Plusieurs contrôleurs à la fois | ✅ | ⚠️ sans curseurs | ✅ | ✅ | ⚠️ sans curseurs |
+| Ctrl+Alt+Suppr | — | — | ✅ avec le service système | — | — |
+| Service système | ✅ | ❌ | ✅ | ✅ | ❌ |
 
 ## Feuille de route
 
@@ -45,15 +45,14 @@ L'essentiel est en place. Il reste à terminer :
 - [ ] **Windows** : vérifier la reprise de l'image après une demande d'autorisation (UAC) sans le service système, et plusieurs écrans avec un affichage agrandi
 - [ ] **Installateurs signés** pour Windows et macOS, sans avertissement à l'ouverture
 - [ ] **Interface en anglais** : application, tableau de bord et script d'installation
-- [ ] **Client Android, prise en main** : contrôler un ordinateur depuis un téléphone ou une tablette, avec gestes tactiles et clavier virtuel
-- [ ] **Client Android, hôte** : partager l'écran de l'appareil et le laisser contrôler, après autorisation (capture d'écran et service d'accessibilité)
+- [ ] **Client Android** : l'essayer sur de vrais téléphones (il ne l'a été que dans l'émulateur, sous Android 15), et le signer avec une clé de publication
 - [ ] **Client iPhone et iPad, prise en main** : contrôler un ordinateur depuis l'appareil, avec gestes tactiles et clavier virtuel
 - [ ] **Client iPhone et iPad, hôte** : partager l'écran de l'appareil, en affichage seul
 
 Limites connues :
 
 - **Linux** : le service système et l'accès sans surveillance complet demandent X11, car Wayland impose une autorisation du bureau.
-- **Android** (hôte, à venir) : le système demande une autorisation à chaque partage d'écran, ce qui exclut un accès sans surveillance complet. Le contrôle demande en plus d'activer à la main le service d'accessibilité.
+- **Android** (contrôlé) : le système demande une autorisation à chaque partage d'écran, ce qui exclut un accès sans surveillance complet ; le verrouillage de l'appareil peut arrêter le partage. Le contrôle demande en plus d'activer à la main le service d'accessibilité.
 - **iPhone et iPad** (hôte, à venir) : iOS ne permet pas à une application de contrôler l'appareil à distance. L'écran pourra seulement être vu, et le partage devra être lancé sur l'appareil.
 
 ## Télécharger
@@ -65,6 +64,8 @@ Les installateurs et le serveur relais de chaque version sont sur la [page des v
 | Linux x86_64 et ARM64 | `.AppImage`, `.deb`, `.rpm` | `synkeus-server-…-linux-musl.tar.gz` (statique, toute distribution) ou `…-linux-gnu.tar.gz` (glibc 2.38 ou plus) |
 | Windows 10/11 | `…-setup.exe` ou `.msi` | `synkeus-server-…-windows-msvc.zip` |
 | macOS (Apple Silicon et Intel) | `.dmg` | `synkeus-server-…-apple-darwin.tar.gz` |
+
+Pour Android, l'APK se compile pour l'instant soi-même (voir [Compiler](#compiler)).
 
 Les installateurs ne sont pas signés par un éditeur reconnu. Sous Windows, SmartScreen peut demander une confirmation (*Informations complémentaires* → *Exécuter quand même*). Sous macOS, l'application est bloquée à la première ouverture : autorisez-la dans *Réglages Système → Confidentialité et sécurité → Ouvrir quand même*. Le service système demande, sous Linux, le paquet `.deb` ou `.rpm` plutôt que l'AppImage.
 
@@ -91,6 +92,7 @@ Le dépôt est un espace de travail Cargo :
 | [`crates/core`](crates/core) | Cœur du client : connexion, chiffrement de bout en bout, capture et vidéo, injection souris/clavier, fichiers, presse-papier |
 | [`crates/system`](crates/system) | Intégration au système : démarrage automatique, service système et superviseur (sans dépendance C, vérifiable pour toutes les plateformes) |
 | [`crates/client`](crates/client) | Application de bureau `synkeus` (Tauri), interface dans [`ui/`](crates/client/ui) |
+| [`crates/mobile`](crates/mobile) | Application Android (Tauri) : même interface, et le code Kotlin dans [`gen/android`](crates/mobile/gen/android) |
 | [`docs`](docs) | Guide de démarrage, en français et en anglais |
 | [`deploy`](deploy) | Installation guidée du serveur, exemple de configuration, Docker Compose, service systemd |
 
@@ -195,6 +197,12 @@ cargo install tauri-cli --version '^2'
 cd crates/client && cargo tauri build   # installateurs : .deb/.rpm/AppImage, .msi/.exe, .dmg
 ```
 
+Pour Android : SDK (plateforme 36, NDK 28), Java 21 et `rustup target add aarch64-linux-android`, avec `ANDROID_HOME` et `NDK_HOME` définis. Sans clé de publication (`gen/android/keystore.properties`), l'APK est signé avec la clé d'essai d'Android.
+
+```bash
+cd crates/mobile && cargo tauri android build --apk --target aarch64
+```
+
 Les installateurs doivent être construits sur le système visé. L'intégration continue s'en charge : [`ci.yml`](.github/workflows/ci.yml) lance Clippy et les tests sous Linux et Windows à chaque envoi, et [`ci-macos.yml`](.github/workflows/ci-macos.yml) fait de même sous macOS, à part et sans bloquer (les machines macOS de GitHub manquent souvent). Lancés à la main, ils essaient aussi l'application sur de vrais bureaux : souris, clavier, curseurs, installateurs et service système. [`release.yml`](.github/workflows/release.yml) publie une version quand une étiquette `vX.Y.Z` est poussée, dès qu'un des quatre groupes (clients Linux, client Windows, serveurs Linux, macOS) est construit ; les fichiers des autres s'y ajoutent ensuite. L'étiquette doit correspondre à la version de `Cargo.toml` et avoir son entrée dans [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Utiliser
@@ -242,6 +250,8 @@ Les réglages sont dans `~/.config/synkeus/config.toml` (Linux), `%APPDATA%\Synk
 - **Raccourcis entre Mac et PC** : depuis un Mac, Commande devient Ctrl sur un PC (⌘C copie) ; depuis un PC, Ctrl (gauche) devient Commande sur un Mac, et la touche Windows devient Ctrl. Option sert à écrire les caractères du Mac (@, {, €…) et devient Alt avec les autres touches.
 - **Linux, Wayland** : la capture passe par le portail du bureau, qui demande une autorisation. Le contrôle sans surveillance est donc limité. Sous X11, tout fonctionne directement.
 - **Windows** : les fenêtres lancées en administrateur, les demandes d'autorisation (UAC), l'écran de verrouillage et Ctrl+Alt+Suppr demandent le service système. Sans lui, l'image se fige pendant une demande d'autorisation, puis reprend.
+- **Android, être contrôlé** : le partage de l'écran s'accepte sur l'appareil au début de chaque session, ou d'avance dans l'onglet **Réglages**. Pour toucher l'écran et écrire, activez « SynKeus : contrôle à distance » dans les réglages d'accessibilité d'Android ; sans lui, on ne fait que voir. Une application installée hors du Play Store y est d'abord bloquée (« paramètre restreint ») : ouvrez *Infos sur l'application* → ⋮ → *Autoriser les paramètres restreints*. Avant Android 13, le texte ne s'écrit que dans les champs ordinaires. Les écrans protégés (banque, mots de passe) restent noirs.
+- **Android, prendre la main** : Retour cache l'application sans couper la session. Fermée depuis la liste des applications récentes, ou longtemps cachée, elle n'est plus joignable.
 - **Vidéo** : le contrôleur annonce s'il sait décoder le H.264. Sous Linux, WebKitGTK s'appuie sur GStreamer : sans greffon H.264 (`gstreamer1.0-libav` ou `gstreamer1.0-plugins-bad` avec OpenH264), l'hôte envoie du JPEG.
 
 ## Sécurité
