@@ -185,9 +185,10 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     use std::fs;
+    use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::process::{Command, Stdio};
 
     use anyhow::{Context, Result, bail};
 
@@ -207,7 +208,19 @@ mod imp {
     }
 
     fn run(program: &str, args: &[&str]) -> Result<()> {
-        let out = Command::new(program).args(args).output()?;
+        run_with(program, args, "")
+    }
+
+    fn run_with(program: &str, args: &[&str], input: &str) -> Result<()> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // Un programme qui n'attend rien peut avoir déjà fermé son entrée.
+        let _ = child.stdin.take().context("entrée")?.write_all(input.as_bytes());
+        let out = child.wait_with_output()?;
         if !out.status.success() {
             bail!("{program} : {}", String::from_utf8_lossy(&out.stderr).trim());
         }
@@ -229,7 +242,9 @@ mod imp {
         let volume = dir.join("volume");
         let new = dir.join("nouvelle.app");
         fs::create_dir(&volume)?;
-        run(
+        // L'image demande d'accepter la licence, déjà acceptée à la première
+        // installation.
+        run_with(
             "/usr/bin/hdiutil",
             &[
                 "attach",
@@ -240,6 +255,7 @@ mod imp {
                 &text(&volume),
                 &text(image),
             ],
+            "Y\n",
         )?;
         let copied = run("/usr/bin/ditto", &[&text(&volume.join("Synkeus.app")), &text(&new)]);
         // Toujours refermée : le dossier ne pourrait pas être supprimé.
