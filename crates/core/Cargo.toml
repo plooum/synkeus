@@ -41,3 +41,7 @@ enigo = "0.6"
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
+
+# Essais : flèches affichées sur l'écran de l'hôte.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13", features = ["xfixes", "shape"] }

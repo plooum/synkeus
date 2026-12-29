@@ -1,5 +1,9 @@
 # Journal des versions
 
+## Non publié
+
+- **Curseurs colorés facultatifs** en accès sans surveillance : la flèche et le nom d'un contrôleur entré avec le mot de passe d'accès peuvent rester cachés sur l'ordinateur contrôlé. Le service système les cache par défaut (y compris après une mise à jour), l'application les montre. À régler dans l'onglet Réglages, séparément pour l'application et pour le service.
+
 ## 0.10.0 — 2026-12-26
 
 Compatible avec les 0.3.x à 0.9.0 (même protocole) : clients et serveur peuvent être mis à jour séparément. Mettez à jour le serveur pour profiter du clavier amélioré dans le client web.

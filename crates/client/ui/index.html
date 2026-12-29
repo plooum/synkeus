@@ -163,6 +163,7 @@
           <label>Confirmation
             <input id="unattended-pw2" type="password" autocomplete="new-password">
           </label>
+          <label class="check"><input id="hide-cursors" type="checkbox"> Cacher les curseurs colorés <button class="info" type="button" data-tip="Quand un contrôleur entre avec le mot de passe d'accès, sa flèche colorée et son nom n'apparaissent pas sur cet écran." aria-label="Quand un contrôleur entre avec le mot de passe d'accès, sa flèche colorée et son nom n'apparaissent pas sur cet écran.">i</button></label>
         </div>
         <div class="row">
           <button id="save-access" class="btn btn-secondary">Enregistrer le mode d'accès</button>
@@ -190,6 +191,7 @@
           <div>
             <strong>Service système</strong> <button class="info" type="button" data-tip="Droits d'administrateur. Accès sans surveillance permanent, même avant l'ouverture d'une session. Le service a son propre numéro et n'accepte que le mot de passe d'accès sans surveillance de cet appareil." aria-label="Droits d'administrateur. Accès sans surveillance permanent, même avant l'ouverture d'une session. Le service a son propre numéro et n'accepte que le mot de passe d'accès sans surveillance de cet appareil.">i</button>
             <p id="system-service-info" class="service-info" hidden></p>
+            <label class="check"><input id="service-hide-cursors" type="checkbox" checked> Cacher les curseurs colorés <button class="info" type="button" data-tip="Les flèches colorées et les noms des contrôleurs n'apparaissent pas sur cet écran. Changer ce réglage une fois le service installé demande les droits d'administrateur et le redémarre." aria-label="Les flèches colorées et les noms des contrôleurs n'apparaissent pas sur cet écran. Changer ce réglage une fois le service installé demande les droits d'administrateur et le redémarre.">i</button></label>
           </div>
           <button id="system-service" class="btn btn-secondary" type="button">Installer</button>
         </div>

@@ -4416,6 +4416,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "webpki-roots",
+ "x11rb",
  "xcap",
 ]
 

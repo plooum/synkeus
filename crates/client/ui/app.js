@@ -454,6 +454,7 @@ function applyConfig(cfg) {
   document.querySelector(`input[name=access][value=${cfg.unattended ? 'unattended' : 'standard'}]`).checked = true;
   $('unattended-fields').hidden = !cfg.unattended;
   state.hasUnattendedPassword = cfg.has_unattended_password;
+  $('hide-cursors').checked = cfg.hide_cursors;
   $('share-clipboard').checked = cfg.share_clipboard;
   $('open-downloads').title = cfg.download_dir;
   $('device-name').value = cfg.device_name;
@@ -1035,6 +1036,7 @@ $('chat-form').addEventListener('submit', (e) => {
 });
 $('pick-files').addEventListener('click', async () => sendFiles(await call('pick_files')));
 $('open-downloads').addEventListener('click', () => call('open_download_dir'));
+$('hide-cursors').addEventListener('change', (e) => call('set_hide_cursors', { enabled: e.target.checked }));
 $('share-clipboard').addEventListener('change', (e) => call('set_share_clipboard', { enabled: e.target.checked }));
 $('viewer-panel-toggle').addEventListener('click', () => {
   state.panelOpen = !state.panelOpen;
@@ -1367,6 +1369,9 @@ function renderService(s) {
   info.replaceChildren();
   if (!sys.installed) return;
   const agent = sys.agent || {};
+  // Pendant un changement, la case garde le choix en cours.
+  const hide = $('service-hide-cursors');
+  if (!hide.disabled) hide.checked = agent.hide_cursors ?? true;
   if (agent.id && agent.status === 'connected') {
     const id = document.createElement('strong');
     id.className = 'big-id';
@@ -1434,8 +1439,27 @@ $('session-service').addEventListener('click', (e) => {
 });
 $('system-service').addEventListener('click', (e) => {
   const installed = serviceState?.system?.installed;
-  serviceAction(e.currentTarget, installed ? 'uninstall_system_service' : 'install_system_service', undefined,
+  serviceAction(e.currentTarget, installed ? 'uninstall_system_service' : 'install_system_service',
+    installed ? undefined : { hideCursors: $('service-hide-cursors').checked },
     installed ? 'Service système désinstallé. Son numéro est conservé pour une réinstallation.' : 'Service système installé.');
+});
+// Service déjà installé : le réglage s'y applique aussitôt. Sinon, il est
+// transmis à l'installation.
+$('service-hide-cursors').addEventListener('change', async (e) => {
+  if (!serviceState?.system?.installed) return;
+  const box = e.currentTarget;
+  const hide = box.checked;
+  box.disabled = true;
+  try {
+    await call('set_system_service_cursors', { hide });
+    toast(hide ? 'Curseurs colorés cachés par le service système.' : 'Curseurs colorés montrés par le service système.');
+  } catch {
+    // Erreur déjà affichée.
+    box.checked = !hide;
+  } finally {
+    // L'état publié par le service ne suit qu'après son redémarrage.
+    setTimeout(() => { box.disabled = false; refreshService(); }, 3000);
+  }
 });
 // ---------------------------------------------------------------- autorisations (macOS)
 

@@ -116,6 +116,7 @@ To connect to it, open ***Mot de passe d'accès*** (access password) below the n
 ### Other useful settings
 
 - ***Nom de cet appareil*** (name of this device): what the other person sees.
+- ***Cacher les curseurs colorés*** (hide the coloured cursors): when someone connects with the access password, their coloured arrow does not appear on the screen of the controlled computer. One setting for the application (arrows shown by default), another for the system service (hidden by default).
 - ***Rester actif après la fermeture*** (stay active after closing): the window closes, SynKeus stays in the notification area.
 - ***Ordinateurs*** (computers) tab: the computers you have already controlled, which you can name and sort into groups.
 
