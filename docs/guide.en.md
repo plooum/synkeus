@@ -79,7 +79,7 @@ chmod +x Synkeus_*_amd64.AppImage
 ./Synkeus_*_amd64.AppImage
 ```
 
-On an ARM64 machine, take the `arm64` or `aarch64` files. Then start **Synkeus** from the applications menu. To update, install the new version's file in the same way: your settings are kept.
+On an ARM64 machine, take the `arm64` or `aarch64` files. Then start **Synkeus** from the applications menu. When your relay server offers a new version, the application shows a banner: one click installs it and your settings are kept. You can also install the new version's file in the same way.
 
 > **X11 or Wayland?** A Linux computer can be controlled without restriction in an X11 session ("Xorg", to select on the login screen when available). Under Wayland, the desktop asks for permission. To control *another* computer, both work.
 

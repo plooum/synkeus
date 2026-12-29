@@ -7,6 +7,7 @@ mod conn;
 mod http;
 mod hub;
 mod ids;
+mod maj;
 mod secret;
 mod tls;
 
@@ -82,11 +83,20 @@ async fn main() -> Result<()> {
     } else {
         tracing::info!("tableau de bord désactivé : définissez admin_password pour l'activer");
     }
+    let updates = maj::Updates::new(&cfg.data_dir);
+    match updates.version() {
+        Some(v) => tracing::info!("mise à jour proposée aux applications : version {v}"),
+        None => tracing::info!(
+            "aucune mise à jour proposée aux applications ({})",
+            updates.dir().display()
+        ),
+    }
     let shared = Arc::new(http::Shared {
         hub,
         cfg: cfg.clone(),
         admin: http::Admin::default(),
         passwords,
+        updates,
     });
 
     loop {

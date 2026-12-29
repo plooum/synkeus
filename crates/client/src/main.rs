@@ -4,6 +4,7 @@
 
 mod agent;
 mod commands;
+mod update;
 
 use std::sync::{Arc, Mutex};
 
@@ -142,7 +143,11 @@ fn set_session_service(enabled: bool) -> CmdResult<ServiceState> {
 /// certificat, mot de passe d'accès sans surveillance) sont transmis à
 /// l'installation, relancée avec les droits d'administration.
 #[tauri::command]
-async fn install_system_service(state: State<'_, AppState>, hide_cursors: bool) -> CmdResult<ServiceState> {
+async fn install_system_service(
+    state: State<'_, AppState>,
+    hide_cursors: bool,
+    auto_update: bool,
+) -> CmdResult<ServiceState> {
     let cfg = state.core.config();
     if cfg.server_address.trim().is_empty() {
         return Err("Indiquez d'abord l'adresse du serveur.".into());
@@ -162,7 +167,7 @@ async fn install_system_service(state: State<'_, AppState>, hide_cursors: bool) 
     }
     let exe = synkeus_system::current_exe().map_err(err)?;
     machine::check_executable(&exe).map_err(|e| format!("{e:#}."))?;
-    let setup = serde_json::to_vec(&agent::setup_for_machine(&cfg, hide_cursors)).map_err(err)?;
+    let setup = serde_json::to_vec(&agent::setup_for_machine(&cfg, hide_cursors, auto_update)).map_err(err)?;
     let path = std::env::temp_dir().join(format!("synkeus-installation-{}.json", std::process::id()));
     write_private(&path, &setup).map_err(err)?;
     let args = vec![agent::INSTALL_ARG.to_string(), path.to_string_lossy().into_owned()];
@@ -177,11 +182,18 @@ async fn install_system_service(state: State<'_, AppState>, hide_cursors: bool) 
 /// Montre ou cache les flèches des contrôleurs du service déjà installé.
 #[tauri::command]
 async fn set_system_service_cursors(hide: bool) -> CmdResult<ServiceState> {
+    set_system_service(agent::CURSORS_ARG, if hide { "hide" } else { "show" }).await
+}
+
+/// Le service déjà installé installe, ou non, les mises à jour lui-même.
+#[tauri::command]
+async fn set_system_service_updates(enabled: bool) -> CmdResult<ServiceState> {
+    set_system_service(agent::UPDATES_ARG, if enabled { "on" } else { "off" }).await
+}
+
+async fn set_system_service(option: &str, value: &str) -> CmdResult<ServiceState> {
     let exe = synkeus_system::current_exe().map_err(err)?;
-    let args = vec![
-        agent::CURSORS_ARG.to_string(),
-        if hide { "hide" } else { "show" }.to_string(),
-    ];
+    let args = vec![option.to_string(), value.to_string()];
     tokio::task::spawn_blocking(move || machine::run_elevated(&exe, &args))
         .await
         .map_err(err)?
@@ -260,6 +272,12 @@ fn on_core_event(app: &AppHandle, event: &Event) {
     let _ = app.emit("synkeus", event);
 }
 
+/// Rouverte après une mise à jour que l'installateur n'a pas pu terminer ?
+#[tauri::command]
+fn update_failed() -> bool {
+    std::env::args().any(|a| a == synkeus_system::update::FAILED_ARG)
+}
+
 fn hidden(args: &[String]) -> bool {
     args.iter().any(|a| a == synkeus_system::session::HIDDEN_ARG)
 }
@@ -316,6 +334,10 @@ fn main() {
             commands::set_unattended,
             commands::set_hide_cursors,
             set_system_service_cursors,
+            set_system_service_updates,
+            commands::check_update,
+            update::install_update,
+            update_failed,
             commands::subscribe_frames,
             commands::send_chat,
             commands::send_files,
@@ -389,6 +411,7 @@ fn main() {
                 .min_inner_size(760.0, 560.0)
                 .visible(!start_hidden)
                 .build()?;
+            update::watch(app.handle().clone());
             #[cfg(target_os = "macos")]
             {
                 let handle = app.handle().clone();

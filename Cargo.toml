@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/proto", "crates/e2e", "crates/server", "crates/core", "crates/system", "crates/client", "crates/mobile", "crates/web"]
+members = ["crates/proto", "crates/e2e", "crates/update", "crates/server", "crates/core", "crates/system", "crates/client", "crates/mobile", "crates/web"]
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/plooum/synkeus"
@@ -14,6 +14,7 @@ synkeus-proto = { path = "crates/proto" }
 synkeus-core = { path = "crates/core" }
 synkeus-e2e = { path = "crates/e2e" }
 synkeus-system = { path = "crates/system" }
+synkeus-update = { path = "crates/update" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

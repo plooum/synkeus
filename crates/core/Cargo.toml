@@ -10,6 +10,7 @@ rust-version.workspace = true
 synkeus-proto = { workspace = true, features = ["password"] }
 synkeus-e2e.workspace = true
 synkeus-system.workspace = true
+synkeus-update.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

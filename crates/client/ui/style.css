@@ -324,6 +324,14 @@ input:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px 
 .ctl-kick:hover { background: rgb(255 255 255 / 40%); }
 .host-banner .btn-danger { background: #fff; color: var(--danger-bg); }
 
+.update-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem;
+  padding: .55rem 1.4rem; background: var(--chip); color: var(--text); font-size: .92rem;
+}
+.update-banner > span { flex: 1; font-weight: 600; }
+.update-banner progress { width: 12rem; height: .45rem; accent-color: var(--accent); }
+.update-banner p { flex-basis: 100%; margin: 0; white-space: pre-line; max-height: 7rem; overflow-y: auto; }
+
 .viewer {
   position: fixed; inset: 0; z-index: 10;
   display: flex; flex-direction: column; background: #070c1b; color: var(--text);
@@ -585,6 +593,9 @@ summary[data-tip] { cursor: help; }
   .book-row { grid-template-columns: auto minmax(0, 1fr); }
   .book-actions { grid-column: 2; flex-wrap: wrap; }
   .host-banner { flex-wrap: wrap; padding: .55rem .8rem; }
+  .update-banner { padding: .55rem .8rem; }
+  .update-banner > span { flex-basis: 100%; }
+  .update-banner progress { flex: 1; }
   .host-banner > span:nth-child(2) { flex-basis: 80%; }
   .toasts { left: .6rem; right: .6rem; bottom: 5.5rem; width: auto; }
 }

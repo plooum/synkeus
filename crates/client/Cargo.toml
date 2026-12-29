@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 synkeus-core.workspace = true
 synkeus-proto.workspace = true
 synkeus-system.workspace = true
+synkeus-update.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

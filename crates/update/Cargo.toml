@@ -1,0 +1,19 @@
+[package]
+name = "synkeus-update"
+description = "Mises à jour de Synkeus : catalogue signé d'une version, et outil de publication"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "synkeus-publier"
+path = "src/bin/publier.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }

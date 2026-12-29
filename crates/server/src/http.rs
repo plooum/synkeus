@@ -5,6 +5,7 @@
 //! * WebSocket sur `/api/client` : client web (connexion admin exigée, qui
 //!   tient lieu de mot de passe du serveur) ;
 //! * tout autre WebSocket : protocole Synkeus des clients ([`crate::conn`]) ;
+//! * `/maj/…` : mises à jour des applications ([`crate::maj`]) ;
 //! * sinon : pages du tableau de bord (intégrées au binaire), API de
 //!   connexion et gestion des mots de passe des clients (admin exigé).
 //!
@@ -198,6 +199,7 @@ pub struct Shared {
     pub cfg: Arc<Config>,
     pub admin: Admin,
     pub passwords: Arc<ClientPasswords>,
+    pub updates: crate::maj::Updates,
 }
 
 pub async fn serve<S>(mut stream: S, addr: String, shared: Arc<Shared>)
@@ -224,6 +226,11 @@ where
         return;
     }
     let mut stream = replay;
+    if let ("GET", Some(name)) = (req.method.as_str(), req.path.strip_prefix(crate::maj::PATH)) {
+        shared.updates.send(&mut stream.inner, name, &addr).await;
+        let _ = stream.inner.shutdown().await;
+        return;
+    }
     let body_start = stream.pos_after_head();
     let response = route(&mut stream, &req, body_start, &addr, &shared).await;
     let _ = stream.inner.write_all(&response).await;
@@ -242,6 +249,7 @@ async fn route<S: AsyncRead + Unpin>(
         cfg,
         admin,
         passwords,
+        ..
     } = shared;
     let authed = admin.valid(req.cookie(COOKIE));
     match (req.method.as_str(), req.path.as_str()) {

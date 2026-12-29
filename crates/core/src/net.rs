@@ -10,6 +10,7 @@ use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signat
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
@@ -111,6 +112,17 @@ struct Verifier {
     provider: Arc<CryptoProvider>,
 }
 
+impl std::fmt::Display for ConnectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Untrusted { .. } => f.write_str("certificat du serveur non approuvé"),
+            Self::Other(e) => f.write_str(e),
+        }
+    }
+}
+
+impl std::error::Error for ConnectError {}
+
 impl ServerCertVerifier for Verifier {
     fn verify_server_cert(
         &self,
@@ -156,7 +168,8 @@ impl ServerCertVerifier for Verifier {
     }
 }
 
-pub async fn connect(addr: &ServerAddr, pinned: Option<String>) -> Result<Ws, ConnectError> {
+/// Ouvre la connexion chiffrée, après vérification du certificat.
+async fn open(addr: &ServerAddr, pinned: Option<String>) -> Result<TlsStream<TcpStream>, ConnectError> {
     let other = |e: String| ConnectError::Other(e);
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -186,13 +199,18 @@ pub async fn connect(addr: &ServerAddr, pinned: Option<String>) -> Result<Ws, Co
     .map_err(|e| other(format!("connexion impossible : {e}")))?;
     let _ = tcp.set_nodelay(true);
     let server_name = ServerName::try_from(addr.host.clone()).map_err(|_| other("nom de serveur invalide".into()))?;
-    let stream = tokio_rustls::TlsConnector::from(Arc::new(tls))
+    tokio_rustls::TlsConnector::from(Arc::new(tls))
         .connect(server_name, tcp)
         .await
         .map_err(|e| match rejected.lock().unwrap_or_else(|e| e.into_inner()).take() {
             Some(fingerprint) => ConnectError::Untrusted { fingerprint },
             None => other(format!("échec de la connexion sécurisée : {e}")),
-        })?;
+        })
+}
+
+pub async fn connect(addr: &ServerAddr, pinned: Option<String>) -> Result<Ws, ConnectError> {
+    let other = |e: String| ConnectError::Other(e);
+    let stream = open(addr, pinned).await?;
     let ws_cfg = WebSocketConfig::default()
         .max_message_size(Some(synkeus_proto::MAX_MESSAGE_SIZE))
         .max_frame_size(Some(synkeus_proto::MAX_MESSAGE_SIZE));
@@ -200,6 +218,79 @@ pub async fn connect(addr: &ServerAddr, pinned: Option<String>) -> Result<Ws, Co
         .await
         .map_err(|e| other(format!("le serveur a refusé la connexion WebSocket : {e}")))?;
     Ok(ws)
+}
+
+/// Délai laissé au serveur pour envoyer la suite d'un fichier.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Fichier demandé au serveur, lu au fur et à mesure.
+pub struct Download {
+    stream: TlsStream<TcpStream>,
+    /// Début du contenu, arrivé avec l'en-tête.
+    start: Vec<u8>,
+}
+
+/// Demande un fichier au serveur ; `None` s'il ne l'a pas. HTTP/1.0 : le
+/// contenu suit l'en-tête tel quel jusqu'à la fin de la connexion, même
+/// derrière un proxy inverse.
+pub async fn get(addr: &ServerAddr, pinned: Option<String>, path: &str) -> Result<Option<Download>, ConnectError> {
+    let other = |e: String| ConnectError::Other(e);
+    let mut stream = open(addr, pinned).await?;
+    // Même préfixe que la connexion, si un proxy inverse en ajoute un.
+    let base = addr.url.splitn(4, '/').nth(3).unwrap_or("").trim_end_matches('/');
+    let base = if base.is_empty() {
+        String::new()
+    } else {
+        format!("/{base}")
+    };
+    let request = format!(
+        "GET {base}{path} HTTP/1.0\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        addr.key
+    );
+    let exchange = async {
+        stream.write_all(request.as_bytes()).await?;
+        let mut head = Vec::new();
+        loop {
+            if let Some(end) = head.windows(4).position(|w| w == b"\r\n\r\n") {
+                let start = head.split_off(end + 4);
+                return Ok((head, start));
+            }
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).await?;
+            if n == 0 || head.len() > 16 * 1024 {
+                return Err(std::io::Error::other("réponse illisible"));
+            }
+            head.extend_from_slice(&buf[..n]);
+        }
+    };
+    let (head, start) = tokio::time::timeout(READ_TIMEOUT, exchange)
+        .await
+        .map_err(|_| other("le serveur ne répond pas".into()))?
+        .map_err(|e| other(e.to_string()))?;
+    match String::from_utf8_lossy(&head).split_whitespace().nth(1) {
+        Some("200") => Ok(Some(Download { stream, start })),
+        Some("404") => Ok(None),
+        status => Err(other(format!("réponse {} du serveur", status.unwrap_or("illisible")))),
+    }
+}
+
+impl Download {
+    /// Suite du fichier ; vide à la fin.
+    pub async fn next(&mut self) -> std::io::Result<Vec<u8>> {
+        if !self.start.is_empty() {
+            return Ok(std::mem::take(&mut self.start));
+        }
+        let mut buf = vec![0u8; 64 * 1024];
+        let n = match tokio::time::timeout(READ_TIMEOUT, self.stream.read(&mut buf)).await {
+            Err(_) => return Err(std::io::Error::other("le serveur ne répond plus")),
+            // Beaucoup de proxys ferment sans prévenir : la taille et la somme
+            // attendues disent si le fichier est complet.
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => 0,
+            Ok(n) => n?,
+        };
+        buf.truncate(n);
+        Ok(buf)
+    }
 }
 
 #[cfg(test)]

@@ -60,6 +60,9 @@ pub struct AgentStatus {
     /// Les flèches des contrôleurs sont cachées (`None` : version précédente).
     #[serde(default)]
     pub hide_cursors: Option<bool>,
+    /// Le service installe lui-même les mises à jour.
+    #[serde(default)]
+    pub auto_update: Option<bool>,
 }
 
 /// Enregistre l'état de l'agent (lisible par tous les utilisateurs).
