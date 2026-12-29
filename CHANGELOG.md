@@ -3,6 +3,7 @@
 ## Non publié
 
 - **Curseurs colorés facultatifs** en accès sans surveillance : la flèche et le nom d'un contrôleur entré avec le mot de passe d'accès peuvent rester cachés sur l'ordinateur contrôlé. Le service système les cache par défaut (y compris après une mise à jour), l'application les montre. À régler dans l'onglet Réglages, séparément pour l'application et pour le service.
+- **Majuscules et Verr. Maj sur un ordinateur Linux contrôlé** (X11) : majuscules, chiffres et signes passent par leur vraie touche. Des programmes les ignoraient, comme la fenêtre d'une machine virtuelle. Le caractère est aussi le bon quand Verr. Maj n'est enclenchée que d'un côté.
 
 ## 0.10.0 — 2026-12-26
 
