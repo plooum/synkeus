@@ -4445,6 +4445,7 @@ version = "0.11.0"
 dependencies = [
  "jni",
  "serde",
+ "serde_json",
  "synkeus-core",
  "synkeus-proto",
  "synkeus-system",
