@@ -58,7 +58,7 @@ The configuration is in `/etc/synkeus/synkeus-server.toml` ([all options](../dep
 
 The same application is used to help and to be helped: install it on each computer.
 
-Download the right file from the [releases page](https://github.com/plooum/synkeus/releases/latest), then, in the download folder:
+Download the right file from the [releases page](https://github.com/plooum/synkeus/releases/latest), or from your server if it offers them (`https://<your server>:8443/telecharger`), then, in the download folder:
 
 **Debian, Ubuntu, Linux Mint** (`.deb`, `amd64` for most PCs):
 

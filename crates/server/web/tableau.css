@@ -86,7 +86,7 @@ a.btn { display: inline-block; text-decoration: none; text-align: center; }
 .btn-danger { background: var(--danger-bg); color: #fff; }
 .btn-danger:hover { filter: brightness(1.08); }
 .btn-take { padding: .2rem .65rem; font-size: .82rem; }
-.board-actions { display: flex; justify-content: flex-end; }
+.board-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .6rem; }
 .row-actions { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: 1rem; }
 .sas-box {
   display: grid; gap: .25rem; justify-items: center; text-align: center; margin-top: 1rem;
@@ -141,3 +141,18 @@ body.controle.viewing .brand { margin-right: 0; font-size: 1rem; }
 }
 td.access { white-space: nowrap; }
 @media (max-width: 700px) { .pw-form { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------ téléchargement (telecharger.html) */
+.login-other { margin: 1rem 0 0; font-size: .9rem; }
+.login-other a { color: var(--accent-strong); }
+main.telecharger { max-width: 720px; }
+.downloads { display: grid; gap: 1rem; }
+.downloads .muted { margin: 0; }
+.downloads .links { margin-top: .9rem; }
+.downloads .pw-main { flex: 1 1 8rem; }
+.downloads .created-row { margin-top: .8rem; }
+.address {
+  font-family: ui-monospace, "DejaVu Sans Mono", Consolas, monospace; font-size: 1.05rem; overflow-wrap: anywhere;
+  padding: .3rem .6rem; border-radius: 8px; background: var(--bg); color: var(--accent-strong); border: 1px solid var(--border); user-select: all;
+}
+.btn:disabled { opacity: .6; cursor: default; }

@@ -6,6 +6,8 @@
 //!   tient lieu de mot de passe du serveur) ;
 //! * tout autre WebSocket : protocole Synkeus des clients ([`crate::conn`]) ;
 //! * `/maj/…` : mises à jour des applications ([`crate::maj`]) ;
+//! * `/telecharger` : page de téléchargement des applications, dont la liste
+//!   demande un mot de passe de client (ou une connexion admin) ;
 //! * sinon : pages du tableau de bord (intégrées au binaire), API de
 //!   connexion et gestion des mots de passe des clients (admin exigé).
 //!
@@ -83,6 +85,16 @@ const FILES: &[(&str, &str, &[u8])] = &[
         "/clavier.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../client/ui/clavier.js"),
+    ),
+    (
+        "/telecharger",
+        "text/html; charset=utf-8",
+        include_bytes!("../web/telecharger.html"),
+    ),
+    (
+        "/telecharger.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/telecharger.js"),
     ),
     // Construits par crates/web/construire.sh.
     (
@@ -249,7 +261,7 @@ async fn route<S: AsyncRead + Unpin>(
         cfg,
         admin,
         passwords,
-        ..
+        updates,
     } = shared;
     let authed = admin.valid(req.cookie(COOKIE));
     match (req.method.as_str(), req.path.as_str()) {
@@ -274,6 +286,12 @@ async fn route<S: AsyncRead + Unpin>(
                     "version": env!("CARGO_PKG_VERSION"),
                 });
                 return json(200, &body.to_string(), &[]);
+            }
+            if path == "/api/telechargements" {
+                if !authed && !passwords.is_open() {
+                    return json(401, r#"{"erreur":"mot de passe requis"}"#, &[]);
+                }
+                return json(200, &downloads(updates).to_string(), &[]);
             }
             match FILES.iter().find(|(p, _, _)| *p == path) {
                 Some((_, mime, data)) => response(200, mime, data, &[]),
@@ -319,6 +337,25 @@ async fn route<S: AsyncRead + Unpin>(
                 ADMIN_SESSION.as_secs()
             );
             json(200, "{}", &[("Set-Cookie", &cookie)])
+        }
+        ("POST", "/api/telechargements") => {
+            let Some(body) = read_body(stream, req, body_start).await else {
+                return json(400, r#"{"erreur":"requête invalide"}"#, &[]);
+            };
+            let body = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
+            let given = body
+                .get("mot_de_passe")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let passwords = passwords.clone();
+            if crate::secret::run(move || passwords.check(&given)).await.is_none() {
+                tracing::warn!("{addr} : mot de passe de la page de téléchargement incorrect");
+                // Ralentit les essais en série.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                return json(401, r#"{"erreur":"mot de passe incorrect"}"#, &[]);
+            }
+            json(200, &downloads(updates).to_string(), &[])
         }
         ("POST", "/api/acces" | "/api/acces/supprimer") => {
             // Le cookie est en SameSite=Strict ; l'origine est vérifiée en plus.
@@ -381,6 +418,22 @@ async fn read_body<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request, 
     }
     body.truncate(len);
     Some(body)
+}
+
+/// Applications déposées, pour la page de téléchargement. Le mot de passe ne
+/// protège que cette liste : les paquets, publics, se téléchargent aussi sans
+/// lui à l'adresse exacte que donne le catalogue des mises à jour.
+fn downloads(updates: &crate::maj::Updates) -> serde_json::Value {
+    let Some(catalog) = updates.catalog() else {
+        return serde_json::json!({ "version": null, "fichiers": [] });
+    };
+    let files: Vec<_> = catalog
+        .files
+        .iter()
+        .filter(|(_, p)| updates.dir().join(&p.name).is_file())
+        .map(|(key, p)| serde_json::json!({ "cle": key, "nom": p.name, "taille": p.size }))
+        .collect();
+    serde_json::json!({ "version": catalog.version, "fichiers": files })
 }
 
 /// Mots de passe des clients, pour le tableau de bord.

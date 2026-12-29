@@ -84,8 +84,8 @@ async fn main() -> Result<()> {
         tracing::info!("tableau de bord désactivé : définissez admin_password pour l'activer");
     }
     let updates = maj::Updates::new(&cfg.data_dir);
-    match updates.version() {
-        Some(v) => tracing::info!("mise à jour proposée aux applications : version {v}"),
+    match updates.catalog() {
+        Some(c) => tracing::info!("mise à jour proposée aux applications : version {}", c.version),
         None => tracing::info!(
             "aucune mise à jour proposée aux applications ({})",
             updates.dir().display()

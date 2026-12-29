@@ -17,6 +17,10 @@ Pour profiter des mises à jour, installez cette version à la main une dernièr
 - **Curseurs colorés facultatifs** en accès sans surveillance : la flèche et le nom d'un contrôleur entré avec le mot de passe d'accès peuvent rester cachés sur l'ordinateur contrôlé. Le service système les cache par défaut (y compris après une mise à jour), l'application les montre. À régler dans l'onglet Réglages, séparément pour l'application et pour le service.
 - **Majuscules et Verr. Maj sur un ordinateur Linux contrôlé** (X11) : majuscules, chiffres et signes passent par leur vraie touche. Des programmes les ignoraient, comme la fenêtre d'une machine virtuelle. Le caractère est aussi le bon quand Verr. Maj n'est enclenchée que d'un côté.
 
+**Serveur**
+
+- **Page de téléchargement** (`/telecharger`) : après un mot de passe de client, vos proches y trouvent l'application adaptée à leur appareil et l'adresse à saisir. Lien à copier depuis le tableau de bord.
+
 ## 0.10.0 — 2026-12-26
 
 Compatible avec les 0.3.x à 0.9.0 (même protocole) : clients et serveur peuvent être mis à jour séparément. Mettez à jour le serveur pour profiter du clavier amélioré dans le client web.

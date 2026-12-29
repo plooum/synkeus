@@ -175,6 +175,12 @@ Elle gère aussi les **mots de passe des clients** : un par client ou par groupe
 
 Depuis ce tableau de bord, **« Prendre la main »** ouvre le client web : on contrôle un ordinateur depuis le navigateur, sans rien installer (contrôleur seul : le navigateur ne partage pas son écran). Le chiffrement de bout en bout est le même que celui de l'application, compilé en WebAssembly ([`crates/web`](crates/web)) : code de sécurité à vérifier, ou mot de passe d'accès sans surveillance. La vidéo est décodée par WebCodecs (H.264, sinon JPEG). Le module WebAssembly est intégré au binaire du serveur ; après une modification de `crates/web`, `crates/e2e` ou `crates/proto`, reconstruisez-le avec [`crates/web/construire.sh`](crates/web/construire.sh).
 
+### Page de téléchargement
+
+`https://synkeus.exemple.org:8443/telecharger` donne les applications à vos proches, sans passer par GitHub. La page demande **un mot de passe de client**, celui qui servira ensuite dans l'application, puis propose d'abord le paquet de l'appareil et l'adresse de serveur à saisir. Le tableau de bord en copie le lien.
+
+Elle propose les paquets déposés pour les [mises à jour](#mises-à-jour) ; tant qu'il n'y en a pas, elle le dit. Le mot de passe protège la page, pas les paquets : ce sont les mêmes pour tout le monde, et les applications les téléchargent sans mot de passe pour se mettre à jour.
+
 ### Certificat
 
 - **Avec un nom de domaine** : utilisez un certificat Let's Encrypt (`--tls-cert`/`--tls-key`), ou placez le serveur derrière Caddy ou nginx avec `--no-tls`. Les clients le reconnaissent sans rien demander.

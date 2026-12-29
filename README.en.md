@@ -138,6 +138,10 @@ Without any client password, anyone can connect to the server.
 
 The server also serves an administration page at its own address (for example `https://synkeus.example.org:8443/`). It opens only with the administration password. It shows the online devices, the pending requests and the current sessions, and manages the client passwords: one per person or per group. Deleting a password disconnects the devices that use it. ***Prendre la main*** (take control) opens the web client.
 
+### Download page
+
+`https://synkeus.example.org:8443/telecharger` hands the applications to your relatives, without going through GitHub. It asks for a client password, the one they will then use in the application, and offers the package for their device first, along with the server address to enter. It lists the packages published for updates. The password protects the page, not the packages: they are the same for everyone, and the applications download them without a password when they update.
+
 ## The client
 
 See the [guide](docs/guide.en.md#2-install-a-client-linux) to install and configure it.

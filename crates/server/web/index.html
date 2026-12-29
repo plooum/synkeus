@@ -25,15 +25,19 @@
         <button class="btn btn-primary" type="submit">Se connecter</button>
         <p id="login-error" class="error" hidden></p>
       </form>
+      <p class="login-other"><a href="telecharger">Télécharger l'application</a></p>
     </section>
 
     <section id="disabled" class="card login" hidden>
       <h1>Tableau de bord désactivé</h1>
       <p class="muted">Définissez <code>admin_password</code> dans la configuration du serveur pour activer le tableau de bord. Les mots de passe des clients n'y donnent pas accès.</p>
+      <p class="login-other"><a href="telecharger">Télécharger l'application</a></p>
     </section>
 
     <div id="board" hidden>
       <div class="board-actions">
+        <button id="copy-link" class="btn btn-ghost" type="button" title="Page où vos proches téléchargent l'application, avec un mot de passe de client">Copier le lien de téléchargement</button>
+        <a class="btn btn-ghost" href="telecharger" target="_blank" rel="noopener">Télécharger les applications…</a>
         <a class="btn btn-primary" href="controle.html" target="_blank" rel="noopener">Prendre la main depuis ce navigateur…</a>
       </div>
       <div class="stats">

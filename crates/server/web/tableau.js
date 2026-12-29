@@ -313,6 +313,12 @@ $('login-form').addEventListener('submit', async (e) => {
   loadAccess();
 });
 
+$('copy-link').addEventListener('click', async () => {
+  await navigator.clipboard.writeText(new URL('telecharger', location.href).href);
+  $('copy-link').textContent = 'Lien copié';
+  setTimeout(() => { $('copy-link').textContent = 'Copier le lien de téléchargement'; }, 2000);
+});
+
 $('logout').addEventListener('click', async () => {
   if (socket) {
     socket.onclose = null;

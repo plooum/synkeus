@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SynKeus — télécharger l'application</title>
+  <link rel="icon" href="logo.png">
+  <link rel="stylesheet" href="tableau.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><img src="logo.png" alt="" width="32" height="32"><span>Syn<span class="brand-k">K</span>eus</span><small id="version" class="muted"></small></div>
+  </header>
+
+  <main class="telecharger">
+    <section id="login" class="card login" hidden>
+      <h1>Télécharger SynKeus</h1>
+      <p class="muted">Le mot de passe est celui du serveur, à saisir aussi dans l'application. Demandez-le à la personne qui gère ce serveur.</p>
+      <form id="login-form">
+        <label>Mot de passe du serveur
+          <input id="password" type="password" autocomplete="current-password" required autofocus>
+        </label>
+        <button id="login-button" class="btn btn-primary" type="submit">Voir les applications</button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="empty" class="card login" hidden>
+      <h1>Aucune application ici</h1>
+      <p class="muted">La personne qui gère ce serveur n'y a pas encore déposé les applications.</p>
+    </section>
+
+    <div id="downloads" class="downloads" hidden>
+      <section id="mine" class="card">
+        <h1 id="mine-title"></h1>
+        <p id="mine-note" class="muted" hidden></p>
+        <ul id="mine-files" class="links"></ul>
+      </section>
+
+      <section class="card">
+        <h2>Ensuite, dans l'application</h2>
+        <p id="address-note" class="muted"></p>
+        <div class="created-row">
+          <code id="address" class="address"></code>
+          <button id="copy" class="btn btn-ghost btn-small" type="button">Copier</button>
+        </div>
+      </section>
+
+      <section id="others" class="card">
+        <h2>Autres appareils</h2>
+        <ul id="other-files" class="links"></ul>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer muted">SynKeus · logiciel libre</footer>
+  <script src="telecharger.js"></script>
+</body>
+</html>
