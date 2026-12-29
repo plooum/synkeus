@@ -72,7 +72,7 @@ paquets linux:
   variables:
     TARGET: x86_64-unknown-linux-gnu
   script:
-    - (cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --target "$TARGET")
+    - (cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --target "$TARGET" --bundles deb,rpm)
     - cargo build --release --locked -p synkeus-server --target "$TARGET"
     - |
       version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -80,11 +80,24 @@ paquets linux:
       name="synkeus-server-$version-$TARGET"
       rm -rf dist && mkdir -p "dist/$name"
       # target/ est gardé : seuls les paquets de cette version sont pris.
-      find "$out/bundle" -maxdepth 2 -type f -name "*$version*" \
-        \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} dist/ \;
+      cp "$out"/bundle/deb/*"$version"*.deb "$out"/bundle/rpm/*"$version"*.rpm dist/
       cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$out/synkeus-server" "dist/$name"/
       tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
       (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
+
+# À part : il pèse plus de 80 Mo, et GitLab refuse par défaut les archives de
+# plus de 100 Mo.
+appimage linux:
+  extends: [.linux, .paquets]
+  variables:
+    TARGET: x86_64-unknown-linux-gnu
+  script:
+    - (cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --target "$TARGET" --bundles appimage)
+    - |
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      rm -rf dist && mkdir dist
+      cp "target/$TARGET/release/bundle/appimage"/*"$version"*.AppImage dist/
+      (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET-appimage.txt")
 
 # Binaire statique (musl), indépendant de la glibc : pour les distributions
 # anciennes. Compilé sous Alpine, où musl est la bibliothèque C native.
