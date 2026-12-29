@@ -148,6 +148,8 @@ impl Drop for HostSession {
         self.stop.store(true, Ordering::Relaxed);
         // Fermer le canal termine le fil d'injection, qui relâche les touches.
         self.input_tx.take();
+        #[cfg(target_os = "android")]
+        synkeus_system::android::session_over();
     }
 }
 
@@ -159,13 +161,50 @@ fn host_error(output: &mpsc::UnboundedSender<PeerMsg>, message: String) {
 /// Les écrans de l'hôte, capturés ensemble : le contrôleur voit tout le
 /// bureau (rectangle qui englobe tous les écrans, vide en noir), et les
 /// coordonnées de la souris et du curseur se rapportent à ce rectangle.
+#[cfg(not(target_os = "android"))]
 struct Screens {
     monitors: Vec<(xcap::Monitor, Geometry)>,
     /// Rectangle englobant, en coordonnées du bureau (celles de la souris).
     bounds: Geometry,
 }
 
+/// Android : le seul écran du téléphone, que l'application capture.
+#[cfg(target_os = "android")]
+struct Screens {
+    bounds: Geometry,
+}
+
+#[cfg(target_os = "android")]
 impl Screens {
+    fn detect() -> Result<Self, String> {
+        let (width, height) = synkeus_system::android::screen().ok_or("l'écran du téléphone n'est pas partagé")?;
+        Ok(Self {
+            bounds: Geometry {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+        })
+    }
+
+    fn count(&self) -> usize {
+        1
+    }
+
+    fn capture(&self) -> Result<image::RgbaImage, String> {
+        synkeus_system::android::frame()
+            .and_then(|f| image::RgbaImage::from_raw(f.width, f.height, f.pixels))
+            .ok_or_else(|| "l'écran du téléphone n'est plus partagé".into())
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+impl Screens {
+    fn count(&self) -> usize {
+        self.monitors.len()
+    }
+
     fn detect() -> Result<Self, String> {
         let all = xcap::Monitor::all().map_err(|e| format!("écrans introuvables : {e}"))?;
         let mut monitors: Vec<_> = all
@@ -212,6 +251,7 @@ impl Screens {
 /// sans ce facteur, le pointeur allait à mi-chemin de l'endroit visé.
 /// Ailleurs, xcap donne déjà les unités de la souris (pixels sous Windows,
 /// points sous macOS).
+#[cfg(not(target_os = "android"))]
 fn physical_scale(monitor: &xcap::Monitor) -> f64 {
     if !cfg!(target_os = "linux") || std::env::var_os("WAYLAND_DISPLAY").is_some() {
         return 1.0;
@@ -225,6 +265,7 @@ fn physical_scale(monitor: &xcap::Monitor) -> f64 {
 }
 
 /// Rectangle qui englobe des rectangles.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn bounding(rects: impl Iterator<Item = Geometry>) -> Geometry {
     let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
     for g in rects {
@@ -252,6 +293,7 @@ fn bounding(rects: impl Iterator<Item = Geometry>) -> Geometry {
 /// Assemble les captures des écrans dans une image du rectangle englobant.
 /// L'échelle (pixels de l'image par unité du bureau) est celle du premier
 /// écran ; une capture d'une autre échelle est redimensionnée.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn assemble(images: &[(image::RgbaImage, Geometry)], bounds: Geometry) -> image::RgbaImage {
     let scale = images
         .first()
@@ -344,7 +386,12 @@ fn capture_failure(error: &str) -> String {
 }
 
 /// Intervalle entre deux vérifications des écrans branchés.
-const SCREENS_RECHECK: Duration = Duration::from_secs(3);
+const SCREENS_RECHECK: Duration = if cfg!(target_os = "android") {
+    // Le téléphone tourne : les gestes doivent suivre tout de suite.
+    Duration::from_millis(200)
+} else {
+    Duration::from_secs(3)
+};
 
 fn capture_loop(
     stop: Arc<AtomicBool>,
@@ -357,12 +404,13 @@ fn capture_loop(
     if let Some(p) = synkeus_system::permissions(false)
         && !p.screen
     {
-        // Sans elle, macOS donne une image du seul fond d'écran, sans erreur.
-        host_error(
-            &output,
+        let message = if cfg!(target_os = "android") {
+            "en attente du partage de l'écran : le téléphone demande à la personne de l'accepter."
+        } else {
+            // Sans elle, macOS donne une image du seul fond d'écran, sans erreur.
             "autorisez SynKeus dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran, puis relancez-le : seul le fond d'écran est visible."
-                .into(),
-        );
+        };
+        host_error(&output, message.into());
         synkeus_system::permissions(true);
     }
     synkeus_system::follow_input_desktop();
@@ -371,6 +419,8 @@ fn capture_loop(
     let mut screens = loop {
         match Screens::detect() {
             Ok(s) => break s,
+            // Android : déjà dit plus haut, la personne doit d'abord répondre.
+            Err(_) if cfg!(target_os = "android") => {}
             Err(e) if !signalled => {
                 signalled = true;
                 host_error(&output, format!("capture d'écran impossible : {e}"));
@@ -416,9 +466,9 @@ fn capture_loop(
         if detected.elapsed() >= SCREENS_RECHECK {
             detected = Instant::now();
             if let Ok(now) = Screens::detect()
-                && (now.bounds != screens.bounds || now.monitors.len() != screens.monitors.len())
+                && (now.bounds != screens.bounds || now.count() != screens.count())
             {
-                tracing::info!("écrans de l'hôte changés : {} écran(s)", now.monitors.len());
+                tracing::info!("écrans de l'hôte changés : {} écran(s)", now.count());
                 *geometry.lock().unwrap_or_else(|e| e.into_inner()) = Some(now.bounds);
                 screens = now;
             }

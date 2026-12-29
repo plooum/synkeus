@@ -23,6 +23,22 @@ const state = {
   serviceInstalled: false, // service système installé
 };
 
+// Sur un téléphone, ni zone de notification, ni service, ni glisser-déposer ;
+// ses autorisations sont celles d'Android.
+const ANDROID = /android/i.test(navigator.userAgent);
+if (ANDROID) {
+  for (const id of ['hide-cursors-row', 'services', 'tray-prefs', 'drop-text', 'viewer-fullscreen']) $(id).hidden = true;
+  const texts = {
+    'permissions-title': 'Être contrôlé',
+    'permissions-text': "Pour qu'on puisse vous aider sur ce téléphone. Pour seulement aider quelqu'un, c'est inutile.",
+    'perm-screen-title': "Partage de l'écran",
+    'perm-input-title': 'Contrôle (service d\'accessibilité)',
+    'host-what': 'ce téléphone',
+    'permissions-note-text': 'Pour être aidé, autorisez d\'abord SynKeus à contrôler ce téléphone.',
+  };
+  for (const [id, text] of Object.entries(texts)) $(id).textContent = text;
+}
+
 // ---------------------------------------------------------------- utilitaires
 
 function formatId(id) {
@@ -151,8 +167,9 @@ function render() {
       canvas.width = 0;
       canvas.height = 0;
       zoomer.reset();
-      $('viewer-stage').focus();
+      focusStage();
     } else {
+      touchBar?.close();
       releaseAll();
       appWindow.setFullscreen(false).catch(() => {});
     }
@@ -551,8 +568,7 @@ function onEvent(e) {
       break;
     case 'session_started':
       keyboard.reset();
-      keyboard.setRemote('');
-      $('viewer-cad').hidden = false;
+      setRemoteSystem('');
       state.outgoing = null;
       state.session = { role: e.role, peer_id: e.peer_id, peer_name: e.peer_name, sas: e.sas };
       state.panelOpen = false;
@@ -584,12 +600,11 @@ function onEvent(e) {
       break;
     case 'screen_info':
       screenSize = `${e.width} × ${e.height}`;
-      keyboard.setRemote(e.os);
-      $('viewer-cad').hidden = e.os === 'macos';
+      setRemoteSystem(e.os);
       showVideoInfo();
       break;
     case 'host_error':
-      toast(`Ordinateur distant : ${e.message}`, 'error', 10000);
+      toast(`Appareil distant : ${e.message}`, 'error', 10000);
       break;
     case 'notice':
       state.outgoing = state.outgoing && state.status === 'connected' ? state.outgoing : null;
@@ -765,14 +780,21 @@ $('viewer-stage').addEventListener('scroll', updateRemoteCursor);
 
 // ---------------------------------------------------------------- zoom
 
+// Au doigt, le clavier du téléphone se fermerait si la scène prenait le focus.
+function focusStage() {
+  if (!TOUCH) $('viewer-stage').focus();
+}
+
+let touchBar = null;
 const zoomer = createSynkeusZoom($('viewer-stage'), canvas, () => {
   $('zoom-fit').textContent = zoomer.label();
+  touchBar?.showZoom();
   updateRemoteCursor();
 });
 for (const [id, dir] of [['zoom-out', -1], ['zoom-fit', 0], ['zoom-in', 1]]) {
   $(id).addEventListener('click', () => {
     zoomer.step(dir);
-    $('viewer-stage').focus();
+    focusStage();
   });
 }
 
@@ -891,7 +913,7 @@ canvas.addEventListener('mousedown', (e) => {
   const button = BUTTONS[e.button];
   if (!button) return;
   e.preventDefault();
-  $('viewer-stage').focus();
+  focusStage();
   const pos = position(e);
   if (pos) input({ type: 'mouse_move', ...pos });
   keyboard.sendAlt();
@@ -923,7 +945,8 @@ canvas.addEventListener('wheel', (e) => {
 
 const keyboard = new RemoteKeyboard(input);
 function onKey(e, down) {
-  if (!viewing() || document.querySelector('dialog[open]') || e.isComposing) return;
+  // « Unidentified » : clavier d'un téléphone, lu par tactile.js.
+  if (!viewing() || document.querySelector('dialog[open]') || e.isComposing || e.key === 'Unidentified') return;
   // La saisie dans le panneau (chat) reste locale.
   if (e.target instanceof Element && e.target.closest('#session-panel')) return;
   e.preventDefault();
@@ -943,8 +966,40 @@ window.addEventListener('blur', () => viewing() && releaseAll());
 
 $('viewer-cad').addEventListener('click', () => {
   keyboard.secureAttention();
-  $('viewer-stage').focus();
+  focusStage();
 });
+
+// Système de l'hôte : un téléphone a ses propres boutons, et seuls Windows et
+// Linux ont Ctrl+Alt+Suppr.
+function setRemoteSystem(os) {
+  keyboard.setRemote(os);
+  touchBar?.setRemote(os);
+  $('viewer-cad').hidden = os === 'macos' || os === 'android';
+  $('viewer-phone').hidden = os !== 'android' || TOUCH;
+}
+for (const b of document.querySelectorAll('#viewer-phone [data-key]')) {
+  b.addEventListener('click', () => {
+    keyboard.press(b.dataset.key, b.dataset.key);
+    keyboard.release(b.dataset.key);
+    focusStage();
+  });
+}
+
+if (TOUCH) {
+  document.body.classList.add('touch');
+  $('touch-bar').hidden = false;
+  const pad = createTouchPad($('viewer-screen'), $('viewer-stage'), canvas, zoomer);
+  const code = (key) => ({ Control: 'ControlLeft', Alt: 'AltLeft' })[key] || key;
+  const down = (key) => keyboard.press(keyboard.translate(key, code(key)), code(key));
+  touchBar = createTouchBar($('touch-bar'), pad, zoomer, {
+    down,
+    up: (key) => keyboard.release(code(key)),
+    char(c) {
+      input({ type: 'key', key: c, code: 'Text', down: true });
+      input({ type: 'key', key: c, code: 'Text', down: false });
+    },
+  });
+}
 
 // ---------------------------------------------------------------- actions
 
@@ -1042,8 +1097,8 @@ $('viewer-panel-toggle').addEventListener('click', () => {
   state.panelOpen = !state.panelOpen;
   if (state.panelOpen) state.unread = 0;
   render();
-  if (state.panelOpen) $('chat-input').focus();
-  else $('viewer-stage').focus();
+  if (!state.panelOpen) focusStage();
+  else if (!TOUCH) $('chat-input').focus();
 });
 
 // Glisser-déposer de fichiers sur la fenêtre pendant une session.
@@ -1067,7 +1122,7 @@ async function saveDeviceName() {
   if (name === input.dataset.saved) return;
   await call('set_device_name', { name });
   input.dataset.saved = name;
-  toast(name ? `Cet appareil s'appelle maintenant « ${name} ».` : "Cet appareil porte le nom de l'ordinateur.", 'info', 3000);
+  toast(name ? `Cet appareil s'appelle maintenant « ${name} ».` : "Cet appareil a repris son nom d'origine.", 'info', 3000);
 }
 $('name-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1465,14 +1520,31 @@ $('service-hide-cursors').addEventListener('change', async (e) => {
 
 function renderPermissions(p) {
   // Absentes ailleurs que sous macOS ; la carte disparaît une fois tout accordé.
-  $('permissions').hidden = !p || (p.screen && p.input);
+  // Sous Android, elle reste : le partage de l'écran s'arrête quand on veut.
+  $('permissions').hidden = !p || (!ANDROID && p.screen && p.input);
   if (!p) return;
+  if (ANDROID) return renderAndroidPermissions(p);
   for (const which of ['screen', 'input']) {
     $(`perm-${which}`).hidden = p[which];
     $(`perm-${which}-state`).textContent = p[which] ? 'Accordée.' : 'Manquante : activez SynKeus dans la liste.';
   }
   state.permissionsMissing = !p.screen || !p.input;
   $('permissions-note').hidden = !state.permissionsMissing;
+}
+
+function renderAndroidPermissions(p) {
+  $('perm-screen').hidden = p.screen;
+  $('perm-screen').textContent = 'Partager maintenant';
+  $('perm-screen-state').textContent = p.screen
+    ? "L'écran est partagé, même quand SynKeus est caché. Pour l'arrêter : notification de SynKeus."
+    : "Android vous le demandera au début de chaque session. Partagez-le dès maintenant pour qu'on puisse se connecter sans vous, avec le mot de passe d'accès.";
+  $('perm-input').textContent = p.input ? 'Réglages' : 'Activer';
+  $('perm-input-state').textContent = p.input
+    ? 'Activé.'
+    : "Dans les réglages d'accessibilité, activez « SynKeus : contrôle à distance ». Sans lui, on voit votre écran sans pouvoir y toucher.";
+  $('permissions-note').hidden = p.input;
+  // L'état change hors de l'application : à suivre tant qu'elle est ouverte.
+  state.permissionsMissing = true;
 }
 
 async function refreshPermissions() {
@@ -1485,7 +1557,7 @@ async function refreshPermissions() {
 
 for (const which of ['screen', 'input']) {
   $(`perm-${which}`).addEventListener('click', async () => {
-    if (which === 'screen') $('perm-restart-row').hidden = false;
+    if (which === 'screen' && !ANDROID) $('perm-restart-row').hidden = false;
     await call('ask_permission', { which });
   });
 }
@@ -1502,7 +1574,7 @@ setInterval(() => {
 $('viewer-end').addEventListener('click', () => call('end_session'));
 $('viewer-fullscreen').addEventListener('click', async () => {
   await appWindow.setFullscreen(!(await appWindow.isFullscreen()));
-  $('viewer-stage').focus();
+  focusStage();
 });
 
 // ---------------------------------------------------------------- démarrage
@@ -1511,7 +1583,7 @@ async function init() {
   await listen('synkeus', (e) => onEvent(e.payload));
   await invoke('subscribe_frames', { channel: frames });
   await probeDecoders();
-  refreshService();
+  if (!ANDROID) refreshService();
   refreshPermissions();
   const s = await invoke('get_state');
   $('version').textContent = s.version;

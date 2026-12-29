@@ -66,6 +66,11 @@ impl Config {
 
 /// Nom de l'ordinateur (réseau), nettoyé.
 pub fn host_name() -> String {
+    // Android donne « localhost » à tous les appareils.
+    #[cfg(target_os = "android")]
+    if let Some(name) = synkeus_system::android::device_name() {
+        return synkeus_proto::clean_name(&name);
+    }
     synkeus_proto::clean_name(&gethostname::gethostname().to_string_lossy())
 }
 

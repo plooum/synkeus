@@ -30,13 +30,16 @@ directories = "6"
 gethostname = "1"
 argon2 = "0.5"
 base64 = "0.22"
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
-xcap = "0.10"
 openh264 = "0.9"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
-# Souris et clavier : Windows et macOS ont leur propre code (synkeus-system).
-[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+# Android a son propre code (synkeus-system) pour le presse-papier et l'écran.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+xcap = "0.10"
+
+# Souris et clavier : Windows, macOS et Android ont leur propre code (synkeus-system).
+[target.'cfg(not(any(windows, target_os = "macos", target_os = "android")))'.dependencies]
 enigo = "0.6"
 # Disposition du clavier, et flèches affichées (exemple `multi`).
 x11rb = { version = "0.13", features = ["xkb"] }

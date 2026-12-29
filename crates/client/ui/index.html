@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>SynKeus</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -10,7 +10,7 @@
   <!-- Bandeau affiché sur l'hôte pendant qu'on le contrôle -->
   <div id="host-banner" class="host-banner" hidden>
     <span class="dot live"></span>
-    <span>Votre écran est partagé avec <span id="host-peer" class="host-peers"></span>, <span id="host-verb">qui contrôle</span> la souris et le clavier.</span>
+    <span>Votre écran est partagé avec <span id="host-peer" class="host-peers"></span>, <span id="host-verb">qui contrôle</span> <span id="host-what">la souris et le clavier</span>.</span>
     <span id="host-sas-badge" class="sas-badge" title="Session chiffrée de bout en bout. Ce code de sécurité doit être le même chez l'autre personne.">🔒 <span id="host-sas"></span></span>
     <button id="host-end" class="btn btn-danger btn-small">Mettre fin</button>
   </div>
@@ -56,7 +56,7 @@
             </div>
             <p id="service-id-state" class="door-text" hidden></p>
           </div>
-          <p id="permissions-note" class="door-text" hidden>macOS doit encore autoriser SynKeus à montrer l'écran et à contrôler ce Mac. <button id="permissions-open" class="btn btn-soft btn-small" type="button">Autorisations</button></p>
+          <p id="permissions-note" class="door-text" hidden><span id="permissions-note-text">macOS doit encore autoriser SynKeus à montrer l'écran et à contrôler ce Mac.</span> <button id="permissions-open" class="btn btn-soft btn-small" type="button">Autorisations</button></p>
         </section>
 
         <section id="door-go" class="door door-go" aria-labelledby="door-go-title">
@@ -112,18 +112,18 @@
     <!-- ============================================================ Réglages -->
     <section id="view-settings" class="view view-settings" aria-label="Réglages" hidden>
       <section id="permissions" class="card card-service" hidden>
-        <h2>Autorisations de macOS</h2>
-        <p class="muted">Nécessaires pour qu'on puisse vous aider sur ce Mac. Pour seulement aider quelqu'un, elles sont inutiles.</p>
+        <h2 id="permissions-title">Autorisations de macOS</h2>
+        <p id="permissions-text" class="muted">Nécessaires pour qu'on puisse vous aider sur ce Mac. Pour seulement aider quelqu'un, elles sont inutiles.</p>
         <div class="service-row">
           <div>
-            <strong>Enregistrement de l'écran</strong>
+            <strong id="perm-screen-title">Enregistrement de l'écran</strong>
             <p id="perm-screen-state" class="service-info"></p>
           </div>
           <button id="perm-screen" class="btn btn-secondary" type="button">Autoriser</button>
         </div>
         <div class="service-row">
           <div>
-            <strong>Accessibilité (souris et clavier)</strong>
+            <strong id="perm-input-title">Accessibilité (souris et clavier)</strong>
             <p id="perm-input-state" class="service-info"></p>
           </div>
           <button id="perm-input" class="btn btn-secondary" type="button">Autoriser</button>
@@ -163,7 +163,7 @@
           <label>Confirmation
             <input id="unattended-pw2" type="password" autocomplete="new-password">
           </label>
-          <label class="check"><input id="hide-cursors" type="checkbox"> Cacher les curseurs colorés <button class="info" type="button" data-tip="Quand un contrôleur entre avec le mot de passe d'accès, sa flèche colorée et son nom n'apparaissent pas sur cet écran." aria-label="Quand un contrôleur entre avec le mot de passe d'accès, sa flèche colorée et son nom n'apparaissent pas sur cet écran.">i</button></label>
+          <label id="hide-cursors-row" class="check"><input id="hide-cursors" type="checkbox"> Cacher les curseurs colorés <button class="info" type="button" data-tip="Quand un contrôleur entre avec le mot de passe d'accès, sa flèche colorée et son nom n'apparaissent pas sur cet écran." aria-label="Quand un contrôleur entre avec le mot de passe d'accès, sa flèche colorée et son nom n'apparaissent pas sur cet écran.">i</button></label>
         </div>
         <div class="row">
           <button id="save-access" class="btn btn-secondary">Enregistrer le mode d'accès</button>
@@ -174,12 +174,12 @@
         <h2>Serveur</h2>
         <div id="server-slot-settings"></div>
         <p id="server-at-home" class="muted">Non connecté : à régler sur l'accueil.</p>
-        <div class="prefs">
+        <div id="tray-prefs" class="prefs">
           <label class="check"><input id="close-to-tray" type="checkbox"> Rester actif après la fermeture <button class="info" type="button" data-tip="La fenêtre se ferme, SynKeus reste dans la zone de notification." aria-label="La fenêtre se ferme, SynKeus reste dans la zone de notification.">i</button></label>
         </div>
       </section>
 
-      <section class="card card-service">
+      <section id="services" class="card card-service">
         <h2>Service</h2>
         <div class="service-row">
           <div>
@@ -248,19 +248,28 @@
         <button id="zoom-fit" class="btn btn-ghost btn-small zoom-fit" type="button" title="Revenir à l'écran ajusté">Ajusté</button>
         <button id="zoom-in" class="btn btn-ghost btn-small" type="button" title="Zoomer" aria-label="Zoomer">+</button>
       </span>
+      <span id="viewer-phone" class="zoom-group" role="group" aria-label="Boutons du téléphone" hidden>
+        <button class="btn btn-ghost btn-small" type="button" data-key="GoBack" title="Retour (clic droit)" aria-label="Retour">◁</button>
+        <button class="btn btn-ghost btn-small" type="button" data-key="GoHome" title="Accueil" aria-label="Accueil">○</button>
+        <button class="btn btn-ghost btn-small" type="button" data-key="AppSwitch" title="Applications récentes" aria-label="Applications récentes">□</button>
+      </span>
       <button id="viewer-cad" class="btn btn-ghost btn-small" type="button" title="Envoyer Ctrl+Alt+Suppr à l'ordinateur distant">Ctrl+Alt+Suppr</button>
       <button id="viewer-panel-toggle" class="btn btn-ghost btn-small">Discussion et fichiers <span id="unread" class="unread" hidden></span></button>
       <button id="viewer-fullscreen" class="btn btn-ghost btn-small">Plein écran</button>
       <button id="viewer-end" class="btn btn-danger btn-small">Terminer</button>
     </div>
     <div class="viewer-body">
-      <div id="viewer-stage" class="viewer-stage" tabindex="0">
-        <canvas id="screen"></canvas>
-        <canvas id="remote-cursor" class="remote-cursor" hidden></canvas>
-        <p id="viewer-wait" class="viewer-wait">Réception de l'écran…</p>
+      <div id="viewer-screen" class="viewer-screen">
+        <div id="viewer-stage" class="viewer-stage" tabindex="0">
+          <canvas id="screen"></canvas>
+          <canvas id="remote-cursor" class="remote-cursor" hidden></canvas>
+          <p id="viewer-wait" class="viewer-wait">Réception de l'écran…</p>
+        </div>
       </div>
       <div id="viewer-slot" class="viewer-slot" hidden></div>
     </div>
+    <!-- Écran tactile : zoom, clavier et touches (tactile.js) -->
+    <div id="touch-bar" class="touch-bar" hidden></div>
   </div>
 
   <!-- Panneau de session : discussion, fichiers, presse-papier. Il est placé
@@ -282,7 +291,7 @@
       <div class="sp-files">
         <h3>Fichiers</h3>
         <div id="dropzone" class="dropzone">
-          Déposez des fichiers dans la fenêtre<br>ou <button id="pick-files" class="btn btn-secondary btn-small" type="button">Choisir des fichiers…</button>
+          <span id="drop-text">Déposez des fichiers dans la fenêtre<br>ou </span><button id="pick-files" class="btn btn-secondary btn-small" type="button">Choisir des fichiers…</button>
         </div>
         <ul id="transfers" class="transfers"></ul>
         <button id="open-downloads" class="btn btn-ghost btn-small" type="button">Ouvrir le dossier des fichiers reçus</button>
@@ -293,9 +302,9 @@
   <!-- Demande entrante -->
   <dialog id="incoming-dialog" class="dialog">
     <h2>Demande de prise en main</h2>
-    <p><strong id="incoming-id" class="big-id"></strong> souhaite prendre le contrôle de cet ordinateur.</p>
+    <p><strong id="incoming-id" class="big-id"></strong> souhaite prendre le contrôle de cet appareil.</p>
     <p id="incoming-name-note" class="muted" hidden>Le nom est celui que l'appareil se donne : seul le code de sécurité garantit à qui vous parlez.</p>
-    <p class="muted">N'acceptez que si vous connaissez cette personne. Elle verra votre écran et pourra utiliser la souris et le clavier.</p>
+    <p class="muted">N'acceptez que si vous connaissez cette personne. Elle verra votre écran et pourra s'en servir à votre place.</p>
     <p class="sas-row">Code de sécurité <strong id="incoming-sas" class="sas"></strong><br><span class="muted">Vérifiez avec la personne qu'elle voit le même code : sinon, refusez.</span></p>
     <div class="row row-end">
       <span id="incoming-countdown" class="muted"></span>
@@ -328,6 +337,7 @@
   <script src="zoom.js"></script>
   <script src="pointeurs.js"></script>
   <script src="clavier.js"></script>
+  <script src="tactile.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

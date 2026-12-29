@@ -7,7 +7,7 @@
 [![CI](https://github.com/plooum/synkeus/actions/workflows/ci.yml/badge.svg)](https://github.com/plooum/synkeus/actions/workflows/ci.yml)
 [![Latest version](https://img.shields.io/github/v/release/plooum/synkeus?label=version)](https://github.com/plooum/synkeus/releases/latest)
 
-**Free, self-hosted remote control** for Linux, Windows and macOS.
+**Free, self-hosted remote control** for Linux, Windows, macOS and Android.
 
 You host the relay server yourself. Clients connect to it over TLS and receive an easy-to-remember number, and anyone can take control of another device by entering its number.
 
@@ -32,13 +32,13 @@ The interface, the scripts and the code comments are in French only for now.
 
 ### By system
 
-| Controlled computer | Linux X11 | Linux Wayland | Windows | macOS |
-|---|---|---|---|---|
-| Remote control | ✅ | ⚠️ once the desktop allows it | ✅ | ✅ once authorised |
-| Cursors (remote computer and controllers) | ✅ | ❌ | ✅ | ✅ |
-| Several controllers at once | ✅ | ⚠️ no cursors | ✅ | ✅ |
-| Ctrl+Alt+Del | — | — | ✅ with the system service | — |
-| System service | ✅ | ❌ | ✅ | ✅ |
+| Controlled device | Linux X11 | Linux Wayland | Windows | macOS | Android |
+|---|---|---|---|---|---|
+| Remote control | ✅ | ⚠️ once the desktop allows it | ✅ | ✅ once authorised | ✅ sharing accepted on the device |
+| Cursors (remote device and controllers) | ✅ | ❌ | ✅ | ✅ | ❌ |
+| Several controllers at once | ✅ | ⚠️ no cursors | ✅ | ✅ | ⚠️ no cursors |
+| Ctrl+Alt+Del | — | — | ✅ with the system service | — | — |
+| System service | ✅ | ❌ | ✅ | ✅ | ❌ |
 
 ## Roadmap
 
@@ -47,15 +47,14 @@ The essentials are in place. Still to be completed:
 - [ ] **Windows**: check that the image resumes after a permission prompt (UAC) without the system service, and several screens with display scaling
 - [ ] **Signed installers** for Windows and macOS, with no warning when opened
 - [ ] **English interface**: application, dashboard and installation script
-- [ ] **Android client, controller**: control a computer from a phone or tablet, with touch gestures and an on-screen keyboard
-- [ ] **Android client, host**: share the device's screen and let it be controlled, once authorised (screen capture and accessibility service)
+- [ ] **Android client**: try it on real phones (so far it has only run in the emulator, on Android 15), and sign it with a release key
 - [ ] **iPhone and iPad client, controller**: control a computer from the device, with touch gestures and an on-screen keyboard
 - [ ] **iPhone and iPad client, host**: share the device's screen, view only
 
 Known limitations:
 
 - **Linux**: the system service and full unattended access require X11, because Wayland imposes a desktop permission.
-- **Android** (host, planned): the system asks for permission each time the screen is shared, which rules out full unattended access. Control also requires turning on the accessibility service by hand.
+- **Android** (controlled): the system asks for permission each time the screen is shared, which rules out full unattended access; locking the device may stop sharing. Control also requires turning on the accessibility service by hand.
 - **iPhone and iPad** (host, planned): iOS does not let an application control the device remotely. The screen can only be viewed, and sharing must be started on the device.
 
 ## Download
@@ -84,6 +83,7 @@ The repository is a Cargo workspace:
 | [`crates/e2e`](crates/e2e), [`crates/web`](crates/web) | End-to-end encryption, and its WebAssembly build for the web client |
 | [`crates/system`](crates/system) | System integration: automatic start, system service and supervisor |
 | [`crates/client`](crates/client) | `synkeus` desktop application (Tauri) |
+| [`crates/mobile`](crates/mobile) | Android application (Tauri): same interface, with the Kotlin code in [`gen/android`](crates/mobile/gen/android) |
 | [`docs`](docs) | Getting-started guide, in French and English |
 | [`deploy`](deploy) | Guided server installation, sample configuration, Docker Compose, systemd service |
 
@@ -166,6 +166,12 @@ cargo run -p synkeus-client          # run in development
 cargo install tauri-cli --version '^2'
 cd crates/client && cargo tauri build   # installers: .deb/.rpm/AppImage, .msi/.exe, .dmg
 cargo test --workspace                  # tests
+```
+
+For Android: the SDK (platform 36, NDK 28), Java 21 and `rustup target add aarch64-linux-android`, with `ANDROID_HOME` and `NDK_HOME` set. Without a release key (`gen/android/keystore.properties`), the APK is signed with Android's debug key.
+
+```bash
+cd crates/mobile && cargo tauri android build --apk --target aarch64
 ```
 
 ## Security

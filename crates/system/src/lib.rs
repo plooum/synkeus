@@ -8,16 +8,21 @@
 //!   active (écran de connexion compris), un agent sans fenêtre qui n'accepte
 //!   que l'accès sans surveillance.
 //!
-//! * [`input`] : souris et clavier simulés (Windows, macOS).
+//! * [`input`] : souris et clavier simulés (Windows, macOS, Android).
 //! * [`marker`] : flèches des contrôleurs sur l'écran de l'hôte.
 //! * [`cursor`] : position et forme du curseur, montrées au contrôleur.
 //!
 //! Ce crate ne dépend d'aucune bibliothèque C : il se vérifie pour toutes les
 //! plateformes depuis n'importe laquelle (`cargo check --target …`).
 
+#[cfg(target_os = "android")]
+pub mod android;
+// Android n'a ni curseur, ni service système.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub mod cursor;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "android"))]
 pub mod input;
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub mod machine;
 pub mod marker;
 pub mod session;
@@ -92,24 +97,39 @@ pub fn session_on_console() -> bool {
     true
 }
 
-/// Autorisations de confidentialité de macOS nécessaires pour être contrôlé.
+/// Autorisations nécessaires pour être contrôlé, sous macOS et Android.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Permissions {
-    /// « Enregistrement de l'écran ».
+    /// « Enregistrement de l'écran » ; Android : l'écran est partagé.
     pub screen: bool,
-    /// « Accessibilité » : souris et clavier.
+    /// « Accessibilité » : souris et clavier, ou gestes.
     pub input: bool,
 }
 
 /// État des autorisations ; `None` sur les systèmes qui n'en demandent pas.
-/// `ask` : demander celles qui manquent (macOS affiche ses propres fenêtres).
+/// `ask` : demander celles qui manquent (le système affiche ses propres
+/// fenêtres ; Android, seulement celle du partage de l'écran).
 pub fn permissions(ask: bool) -> Option<Permissions> {
     #[cfg(target_os = "macos")]
     return Some(Permissions {
         screen: macos::screen_allowed(ask),
         input: macos::input_allowed(ask),
     });
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "android")]
+    {
+        let screen = android::sharing();
+        if ask
+            && !screen
+            && let Err(e) = android::share_screen(false)
+        {
+            tracing::warn!("partage de l'écran : {e}");
+        }
+        Some(Permissions {
+            screen,
+            input: android::control_enabled(),
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
     {
         let _ = ask;
         None

@@ -364,6 +364,10 @@ async fn send_task(shared: Arc<Shared>, id: u64, path: PathBuf, out: mpsc::Sende
 
 /// Dossier de réception par défaut : « Téléchargements/Synkeus ».
 pub fn default_download_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(dir) = synkeus_system::android::download_dir() {
+        return dir;
+    }
     let dirs = directories::UserDirs::new();
     let base = dirs
         .as_ref()

@@ -1,4 +1,4 @@
-//! Souris et clavier simulés, sous Windows et macOS (sous Linux, le cœur
+//! Souris et clavier simulés, sous Windows, macOS et Android (sous Linux, le cœur
 //! passe par enigo : X11 ou Wayland).
 //!
 //! Les touches arrivent telles que le navigateur les nomme
@@ -11,11 +11,15 @@
 //! Aucun des deux systèmes ne répète une touche simulée restée enfoncée :
 //! c'est à l'appelant de la presser de nouveau (`repeat`).
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(target_os = "android")]
+pub use android::{Held, Injector};
 #[cfg(target_os = "macos")]
 pub use macos::{Held, Injector};
 #[cfg(windows)]

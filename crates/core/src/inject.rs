@@ -2,17 +2,17 @@
 //! code (`synkeus_system::input`) ; ailleurs, enigo (X11 et Wayland), présenté
 //! ici de la même façon.
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "android"))]
 pub use synkeus_system::input::{Button, Held, Injector};
 
 /// Le système répète-t-il lui-même une touche simulée restée enfoncée ? Le
 /// serveur X le fait ; Windows et macOS, non.
-pub const SYSTEM_REPEATS: bool = !cfg!(any(windows, target_os = "macos"));
+pub const SYSTEM_REPEATS: bool = !cfg!(any(windows, target_os = "macos", target_os = "android"));
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 pub use other::{Button, Held, Injector};
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 mod other {
     use enigo::{Axis, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 
@@ -251,7 +251,7 @@ mod other {
 /// caractère. enigo ne connaît que les caractères tapés sans modificateur ; il
 /// donne aux autres, majuscules comprises, une touche inutilisée, que des
 /// programmes ignorent (visionneuse d'une machine virtuelle, par exemple).
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 mod x11 {
     use x11rb::connection::Connection;
     use x11rb::protocol::xkb::{ConnectionExt, Group, ID, KeySymMap, KeyType, MapPart, VMod};

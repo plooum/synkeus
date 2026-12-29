@@ -24,6 +24,9 @@ variables:
   CARGO_TERM_COLOR: always
   # Garde target/ d'une tâche à l'autre : les dépendances ne sont pas recompilées.
   GIT_CLEAN_FLAGS: -ffdx -e target/
+  # Sans informations de débogage, ce dossier est bien plus petit.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
 
 .linux:
   tags: [linux]
@@ -144,6 +147,25 @@ serveur freebsd:
       cp LICENSE README.md deploy/synkeus-server.example.toml target/release/synkeus-server "dist/$name"/
       tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
       (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
+
+# APK par type de processeur : arm64 (les téléphones actuels), et x86_64 pour
+# l'émulateur. Image : .gitlab/android.Dockerfile. Le runner monte le SDK
+# d'Android dans /android, et garde Gradle et la clé d'essai dans /android-home.
+paquets android:
+  extends: [.linux, .paquets]
+  image: localhost/synkeus-android:latest
+  variables:
+    GRADLE_USER_HOME: /android-home/gradle
+    ANDROID_USER_HOME: /android-home/android
+  script:
+    - (cd crates/mobile && npx --yes @tauri-apps/cli@2 android build --ci --apk --split-per-abi --target aarch64 x86_64)
+    - |
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      rm -rf dist && mkdir dist
+      for abi in arm64 x86_64; do
+        cp "crates/mobile/gen/android/app/build/outputs/apk/$abi/release/app-$abi-release.apk" "dist/SynKeus_${version}_android_$abi.apk"
+      done
+      (cd dist && sha256sum -- * | tee SHA256SUMS-android.txt)
 
 paquets macos:
   extends: [.macos, .paquets]

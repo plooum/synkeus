@@ -13,6 +13,28 @@ use std::time::Duration;
 use synkeus_proto::{MAX_CLIPBOARD_LEN, PeerMsg};
 use tokio::sync::mpsc;
 
+#[cfg(not(target_os = "android"))]
+use arboard::Clipboard;
+
+/// Presse-papier d'Android, lisible seulement quand SynKeus est au premier plan.
+#[cfg(target_os = "android")]
+struct Clipboard;
+
+#[cfg(target_os = "android")]
+impl Clipboard {
+    fn new() -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    fn get_text(&mut self) -> Result<String, ()> {
+        synkeus_system::android::clipboard().ok_or(())
+    }
+
+    fn set_text(&mut self, text: String) -> Result<(), String> {
+        synkeus_system::android::set_clipboard(&text)
+    }
+}
+
 const POLL: Duration = Duration::from_millis(500);
 
 pub struct ClipboardSync {
@@ -53,7 +75,7 @@ fn run(
 ) {
     // L'objet doit vivre toute la session : sous X11, c'est lui qui fournit
     // le contenu copié aux autres applications.
-    let mut clipboard = match arboard::Clipboard::new() {
+    let mut clipboard = match Clipboard::new() {
         Ok(c) => c,
         Err(e) => return tracing::warn!("presse-papier indisponible : {e}"),
     };
