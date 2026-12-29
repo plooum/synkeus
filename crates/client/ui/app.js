@@ -1594,7 +1594,8 @@ async function installUpdate() {
 
 function onUpdateEvent(e) {
   if (e.installed) {
-    if (update.busy) return;
+    // Signalé une seule fois, même remis à plus tard.
+    if (update.busy || update.restart) return;
     update.restart = true;
     showUpdate('Une nouvelle version de SynKeus vient d\'être installée.', { button: 'Redémarrer', later: true });
   } else if (update.busy) {
