@@ -20,6 +20,7 @@ Pour profiter des mises à jour, installez cette version à la main une dernièr
 **Serveur**
 
 - **Page de téléchargement** (`/telecharger`) : après un mot de passe de client, vos proches y trouvent l'application adaptée à leur appareil et l'adresse à saisir. Lien à copier depuis le tableau de bord.
+- **Installation en conteneur Docker** par le même script que le service : mêmes questions, rien à compiler, mise à jour en le relançant. Il accepte aussi une archive déjà téléchargée.
 
 ## 0.10.0 — 2026-12-26
 

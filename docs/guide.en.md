@@ -8,7 +8,7 @@ Three steps: [install the server](#1-install-the-server), [install a client](#2-
 
 ## 1. Install the server
 
-The server puts the computers in touch with each other. You need just one, on a Linux machine with systemd (x86_64 or ARM64) that all the others can reach: a rented server, or a machine at home.
+The server puts the computers in touch with each other. You need just one, on a Linux machine (x86_64 or ARM64) that all the others can reach: a rented server, or a machine at home.
 
 ### Before you start
 
@@ -29,6 +29,7 @@ It asks these questions; Enter accepts the value shown in brackets, and `o/n` me
 
 | Question | What to answer |
 |---|---|
+| *Comment installer le serveur* (how to install the server) | `1` (system service), unless you prefer a Docker container: `2` |
 | *Adresse du serveur* (server address) | The domain name (`synkeus.example.org`), otherwise the IP address |
 | *Port d'écoute* (listening port) | `8443`, unless you need another one |
 | *Certificat* (certificate) | `1` (Let's Encrypt) with a domain name, `2` (self-signed) with an IP address |
@@ -49,10 +50,11 @@ With a self-signed certificate, the browser shows a warning: this is expected.
 |---|---|
 | Update the server | Run the script again and answer `n` to *Refaire sa configuration ?* (redo its configuration?) |
 | Change the address, certificate or passwords | Run the script again and answer `o` |
-| Read the server's messages | `sudo journalctl -u synkeus-server` |
-| Restart the server | `sudo systemctl restart synkeus-server` |
+| Switch between service and container | Run the script again, answer `o`, then make the other choice |
+| Read the server's messages | `sudo journalctl -u synkeus-server`, or `sudo docker logs synkeus-server` for a container |
+| Restart the server | `sudo systemctl restart synkeus-server`, or `sudo docker restart synkeus-server` |
 
-The configuration is in `/etc/synkeus/synkeus-server.toml` ([all options](../deploy/synkeus-server.example.toml), in French). For Docker or a manual installation, see the [README](../README.en.md#hosting-the-server).
+The configuration is in `/etc/synkeus/synkeus-server.toml` ([all options](../deploy/synkeus-server.example.toml), in French). For a manual installation, see the [README](../README.en.md#hosting-the-server).
 
 ## 2. Install a client (Linux)
 

@@ -1,14 +1,18 @@
 #!/bin/sh
-# Installe le serveur relais SynKeus sous Linux (systemd), en posant quelques
-# questions : adresse, port, certificat, mots de passe.
+# Installe le serveur relais SynKeus sous Linux, en service du système ou en
+# conteneur Docker, en posant quelques questions : adresse, port, certificat,
+# mots de passe.
 #
 #   curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/installer-serveur.sh
 #   sudo sh installer-serveur.sh            # dernière version publiée
 #   sudo sh installer-serveur.sh 0.10.0      # version précise
+#   sudo sh installer-serveur.sh synkeus-server-….tar.gz   # archive déjà là
 #
 # Le script télécharge le binaire statique de la release GitHub, vérifie sa
 # somme SHA-256, crée le compte « synkeus », la configuration (mots de passe
-# enregistrés sous forme d'empreinte), le certificat et le service systemd.
+# enregistrés sous forme d'empreinte), le certificat, puis le service systemd ou
+# le conteneur. L'image du conteneur ne contient que ce binaire : rien n'est
+# compilé. Configuration et données sont au même endroit dans les deux cas.
 # Relancé sur un serveur déjà installé, il le met à jour et propose de refaire
 # la configuration ; les numéros attribués et les mots de passe créés depuis le
 # tableau de bord sont conservés.
@@ -23,6 +27,8 @@ CONFIG=$CONF_DIR/synkeus-server.toml
 TLS_DIR=$CONF_DIR/tls
 DATA_DIR=/var/lib/synkeus
 HOOK=/etc/letsencrypt/renewal-hooks/deploy/synkeus-server.sh
+IMAGE=synkeus-server
+CONTAINER=synkeus-server
 
 tmp=
 cleanup() {
@@ -117,6 +123,54 @@ ask_host() {
   done
 }
 
+# Installation déjà en place : conteneur, service, ou rien.
+current_mode() {
+  if have docker && docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+    say conteneur
+  elif [ -f "$UNIT" ]; then
+    say service
+  fi
+}
+
+# Choix dans $mode : service ou conteneur.
+ask_mode() {
+  if [ ! -d /run/systemd/system ]; then
+    say "Cette machine n'a pas systemd : le serveur sera installé dans un conteneur Docker."
+    mode=conteneur
+    return
+  fi
+  say "Comment installer le serveur ?"
+  say "  1) Service du système : le plus simple, rien d'autre à installer"
+  say "  2) Conteneur Docker : isolé du reste de la machine"
+  default=1
+  [ "$(current_mode)" != conteneur ] || default=2
+  while :; do
+    ask "Votre choix" "$default"
+    case $answer in
+      1) mode=service; return ;;
+      2) mode=conteneur; return ;;
+    esac
+  done
+}
+
+need_docker() {
+  if ! have docker; then
+    yes "Docker n'est pas installé. L'installer avec les paquets de votre système ?" o \
+      || die "installez Docker (https://docs.docker.com/engine/install/), puis relancez le script"
+    step "Installation de Docker"
+    if have apt-get; then
+      apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io
+    elif have dnf; then dnf install -y moby-engine || dnf install -y docker
+    elif have zypper; then zypper --non-interactive install docker
+    elif have pacman; then pacman -S --noconfirm --needed docker
+    else die "installez Docker (https://docs.docker.com/engine/install/), puis relancez le script"
+    fi
+    have docker || die "l'installation de Docker a échoué"
+    [ ! -d /run/systemd/system ] || systemctl enable --now docker
+  fi
+  docker info >/dev/null 2>&1 || die "Docker ne répond pas : démarrez-le, puis relancez le script"
+}
+
 ask_port() {
   while :; do
     ask "Port d'écoute" 8443
@@ -189,6 +243,21 @@ ask_letsencrypt() {
 
 # --- Installation ---
 
+# Prépare le binaire dans $new et sa version dans $version.
+fetch() {
+  if [ -n "$archive" ]; then
+    step "Archive $archive"
+    tar xzf "$archive" -C "$tmp" || die "archive illisible"
+    new=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d -name 'synkeus-server-*' | head -n 1)
+    [ -n "$new" ] && [ -f "$new/synkeus-server" ] || die "ce n'est pas une archive du serveur SynKeus"
+  else
+    download
+  fi
+  "$new/synkeus-server" --help 2>/dev/null | grep -q -- --hash-password \
+    || die "ce serveur ne fonctionne pas ici : version trop ancienne (0.8.0 au moins) ou autre système"
+  version=$("$new/synkeus-server" --version | sed 's/.* //')
+}
+
 download() {
   if [ -z "$version" ]; then
     version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
@@ -206,22 +275,32 @@ download() {
     tar xzf "$name.tar.gz"
   ) || die "téléchargement ou vérification impossible"
   new=$tmp/$name
-  "$new/synkeus-server" --help | grep -q -- --hash-password \
-    || die "la version $version est trop ancienne pour ce script (0.8.0 au moins)"
 }
 
 install_files() {
-  step "Installation de $BIN et du service $SERVICE"
   if ! getent passwd synkeus >/dev/null; then
     nologin=$(command -v nologin || echo /bin/false)
     useradd --system --user-group --home-dir "$DATA_DIR" --shell "$nologin" synkeus
   fi
   install -d -o synkeus -g synkeus -m 700 "$DATA_DIR"
   install -d -m 755 "$CONF_DIR"
+  if [ "$mode" = conteneur ]; then build_image; return; fi
+  step "Installation de $BIN et du service $SERVICE"
   [ ! -f "$BIN" ] || cp -p "$BIN" "$BIN.precedent"
   install -m 755 "$new/synkeus-server" "$BIN"
   # Une unité déjà en place a pu être adaptée : on la garde.
   [ -f "$UNIT" ] || install -m 644 "$new/synkeus-server.service" "$UNIT"
+}
+
+# Image faite du seul binaire statique : rien à compiler ni à télécharger.
+# Celle de la version précédente reste là : « installer-serveur.sh 0.10.0 ».
+build_image() {
+  step "Image Docker $IMAGE:$version"
+  old=$(docker image inspect -f '{{.Id}}' "$IMAGE:$version" 2>/dev/null) || old=
+  chmod 755 "$new/synkeus-server"
+  tar cf - -C "$new" --owner=0 --group=0 synkeus-server \
+    | docker import --change 'ENTRYPOINT ["/synkeus-server"]' - "$IMAGE:$version" >/dev/null \
+    || die "création de l'image impossible"
 }
 
 install_certbot() {
@@ -266,7 +345,12 @@ get_letsencrypt() {
     certbot "$@" || return 1
   fi
 
-  # Le service n'a pas accès à /etc/letsencrypt : il lit une copie, refaite
+  if [ "$mode" = conteneur ]; then
+    restart="docker restart $CONTAINER"
+  else
+    restart="systemctl try-restart $SERVICE"
+  fi
+  # Le serveur n'a pas accès à /etc/letsencrypt : il lit une copie, refaite
   # à chaque renouvellement.
   install -d -m 755 "$(dirname "$HOOK")"
   cat >"$HOOK" <<EOF
@@ -276,7 +360,7 @@ set -eu
 [ "\${RENEWED_LINEAGE:-}" = "$live" ] || exit 0
 install -o root -g synkeus -m 640 "$live/fullchain.pem" "$TLS_DIR/fullchain.pem"
 install -o root -g synkeus -m 640 "$live/privkey.pem" "$TLS_DIR/privkey.pem"
-systemctl try-restart $SERVICE
+$restart
 EOF
   chmod 755 "$HOOK"
   copy_cert "$live/fullchain.pem" "$live/privkey.pem"
@@ -296,13 +380,14 @@ copy_cert() {
   install -o root -g synkeus -m 640 "$2" "$TLS_DIR/privkey.pem"
 }
 
-hash_password() { printf '%s\n' "$1" | "$BIN" --hash-password; }
+hash_password() { printf '%s\n' "$1" | "$new/synkeus-server" --hash-password; }
 
 write_config() {
   step "Configuration : $CONFIG"
   admin_hash=$(hash_password "$admin")
   client_hash=$(hash_password "$client")
-  if [ "$tls" = proxy ]; then listen=127.0.0.1:$port; else listen=0.0.0.0:$port; fi
+  # Dans un conteneur, c'est Docker qui réserve l'accès à cette machine.
+  if [ "$tls" = proxy ] && [ "$mode" = service ]; then listen=127.0.0.1:$port; else listen=0.0.0.0:$port; fi
   if [ -f "$CONFIG" ]; then
     cp -p "$CONFIG" "$CONFIG.precedent"
     say "Ancienne configuration gardée dans $CONFIG.precedent"
@@ -314,9 +399,13 @@ write_config() {
     say "id_length = 9"
     say "data_dir = \"$DATA_DIR\""
     say ""
-    say "# Empreintes des mots de passe. Pour en changer, écrivez le nouveau à la place,"
-    say "# puis : sudo synkeus-server --config $CONFIG --hash-config"
-    say "#        sudo systemctl restart $SERVICE"
+    if [ "$mode" = conteneur ]; then
+      say "# Empreintes des mots de passe. Pour en changer, relancez installer-serveur.sh."
+    else
+      say "# Empreintes des mots de passe. Pour en changer, écrivez le nouveau à la place,"
+      say "# puis : sudo synkeus-server --config $CONFIG --hash-config"
+      say "#        sudo systemctl restart $SERVICE"
+    fi
     say "admin_password = '$admin_hash'"
     say "password = '$client_hash'"
     say ""
@@ -331,6 +420,7 @@ write_config() {
   } >"$tmp/config.toml"
   install -o root -g synkeus -m 640 "$tmp/config.toml" "$CONFIG"
 
+  [ "$mode" = service ] || return 0
   dropin=$UNIT.d/port.conf
   if [ "$port" -lt 1024 ]; then
     install -d -m 755 "$UNIT.d"
@@ -352,8 +442,46 @@ open_port() {
   fi
 }
 
+start_server() {
+  if [ "$mode" = conteneur ]; then start_container; else start_service; fi
+  say "Le serveur fonctionne."
+}
+
+# Lit dans la configuration ce qui sert à lancer le conteneur.
+config_port() { sed -n 's/^listen *= *".*:\([0-9]*\)".*/\1/p' "$CONFIG" | head -n 1; }
+config_proxy() { sed -n '/^\[tls\]/,$p' "$CONFIG" | grep -q '^enabled *= *false'; }
+
+start_container() {
+  step "Démarrage du conteneur"
+  if [ -d /run/systemd/system ] && systemctl is-enabled --quiet "$SERVICE" 2>/dev/null; then
+    say "Le service installé auparavant est arrêté : le conteneur prend sa place."
+    systemctl disable --now "$SERVICE" >/dev/null 2>&1 || true
+  fi
+  port=$(config_port)
+  [ -n "$port" ] || die "port d'écoute introuvable dans $CONFIG"
+  publish=$port:$port
+  if config_proxy; then publish=127.0.0.1:$publish; fi
+  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  docker run -d --name "$CONTAINER" --restart unless-stopped \
+    --user "$(id -u synkeus):$(id -g synkeus)" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --log-opt max-size=10m --log-opt max-file=3 \
+    -p "$publish" -v "$CONF_DIR:$CONF_DIR:ro,z" -v "$DATA_DIR:$DATA_DIR:z" \
+    "$IMAGE:$version" --config "$CONFIG" >/dev/null || die "le conteneur n'a pas pu être créé"
+  sleep 3
+  if [ "$(docker container inspect -f '{{.State.Status}} {{.RestartCount}}' "$CONTAINER")" != "running 0" ]; then
+    docker logs --tail 15 "$CONTAINER" || true
+    die "le serveur n'a pas démarré (messages ci-dessus)"
+  fi
+  # La même version, installée de nouveau, a remplacé cette image.
+  [ -z "$old" ] || docker image rm "$old" >/dev/null 2>&1 || true
+}
+
 start_service() {
   step "Démarrage du service"
+  if have docker && docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+    say "Le conteneur installé auparavant est retiré : le service prend sa place."
+    docker rm -f "$CONTAINER" >/dev/null
+  fi
   systemctl daemon-reload
   systemctl enable "$SERVICE" >/dev/null 2>&1
   systemctl restart "$SERVICE"
@@ -362,7 +490,6 @@ start_service() {
     journalctl -u "$SERVICE" -n 15 --no-pager || true
     die "le serveur n'a pas démarré (messages ci-dessus)"
   fi
-  say "Le serveur fonctionne."
 }
 
 # Empreinte SHA-256 du certificat, au format affiché par les applications.
@@ -402,25 +529,33 @@ summary() {
     fichiers)
       say ""
       say "Le certificat a été copié dans $TLS_DIR : à son renouvellement, remplacez cette"
-      say "copie puis lancez « systemctl restart $SERVICE »." ;;
+      if [ "$mode" = conteneur ]; then
+        say "copie puis lancez « sudo docker restart $CONTAINER »."
+      else
+        say "copie puis lancez « sudo systemctl restart $SERVICE »."
+      fi ;;
   esac
   if [ -n "$warning" ]; then say ""; say "Attention : $warning"; fi
   if [ "$tls" != proxy ]; then
     say ""
     say "Le port $port (TCP) doit être ouvert chez votre hébergeur ou redirigé par votre box."
   fi
-  say "Journal du serveur : journalctl -u $SERVICE"
+  if [ "$mode" = conteneur ]; then
+    say "Messages du serveur : sudo docker logs $CONTAINER"
+  else
+    say "Messages du serveur : sudo journalctl -u $SERVICE"
+  fi
+  say "Pour le mettre à jour : relancez ce script."
 }
 
 main() {
-  version=${1:-}
-  version=${version#v}
+  version=
+  archive=
+  if [ -f "${1:-}" ]; then archive=$1; else version=${1:-}; version=${version#v}; fi
   warning=
   email=
   [ "$(id -u)" -eq 0 ] || die "à lancer en administrateur : sudo sh installer-serveur.sh"
-  if [ "$(uname -s)" != Linux ] || [ ! -d /run/systemd/system ]; then
-    die "ce script demande Linux avec systemd ; sinon, utilisez Docker (voir le README)"
-  fi
+  [ "$(uname -s)" = Linux ] || die "ce script demande une machine Linux"
   case $(uname -m) in
     x86_64 | amd64) arch=x86_64 ;;
     aarch64 | arm64) arch=aarch64 ;;
@@ -433,20 +568,25 @@ main() {
   exec 3</dev/tty
   trap cleanup EXIT
   trap 'exit 130' INT TERM HUP
-  tmp=$(mktemp -d)
+  # Pas dans /tmp : des serveurs y interdisent l'exécution.
+  tmp=$(mktemp -d /var/lib/synkeus-installation.XXXXXX)
 
   say "Installation du serveur relais SynKeus"
   if [ -f "$CONFIG" ]; then
     say "Un serveur est déjà configuré sur cette machine."
-    if ! yes "Refaire sa configuration ? Sinon, il est seulement mis à jour" n; then
-      download
+    mode=$(current_mode)
+    if [ -n "$mode" ] && ! yes "Refaire sa configuration ? Sinon, il est seulement mis à jour" n; then
+      fetch
       install_files
-      "$BIN" --config "$CONFIG" --hash-config
-      start_service
+      "$new/synkeus-server" --config "$CONFIG" --hash-config
+      start_server
       return
     fi
   fi
 
+  say ""
+  ask_mode
+  [ "$mode" = service ] || need_docker
   say ""
   ask_host
   ask_port
@@ -465,7 +605,7 @@ main() {
     say "  Il doit être différent du mot de passe d'administration."
   done
 
-  download
+  fetch
   install_files
   case $tls in
     letsencrypt)
@@ -481,8 +621,9 @@ main() {
   # Certificat auto-signé : il est repris s'il existe déjà, car les
   # applications ont approuvé son empreinte.
   write_config
-  [ "$tls" = proxy ] || open_port "$port" "applications SynKeus"
-  start_service
+  # Docker ouvre lui-même le pare-feu pour les ports qu'il publie.
+  [ "$tls" = proxy ] || [ "$mode" = conteneur ] || open_port "$port" "applications SynKeus"
+  start_server
   summary
 }
 

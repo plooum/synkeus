@@ -92,24 +92,20 @@ The repository is a Cargo workspace:
 
 ### Guided installation (Linux)
 
-On a Linux server with systemd (x86_64 or ARM64), from a terminal:
+On a Linux server (x86_64 or ARM64), from a terminal:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/installer-serveur.sh
 sudo sh installer-serveur.sh
 ```
 
-The [guide](docs/guide.en.md#1-install-the-server) translates its questions. The script takes care of the binary (SHA-256 checked), the certificate (Let's Encrypt with automatic renewal, self-signed, your own files, or none behind an HTTPS reverse proxy), the passwords, the systemd service and the firewall. Run it again to update the server or redo its configuration.
+The [guide](docs/guide.en.md#1-install-the-server) translates its questions. The script installs the server either as a **system service** or in a **Docker container**, as you choose. It takes care of the binary (SHA-256 checked), the certificate (Let's Encrypt with automatic renewal, self-signed, your own files, or none behind an HTTPS reverse proxy), the passwords, the service or the container (and Docker if it is missing) and the firewall. Run it again to update the server, redo its configuration, or switch between service and container.
 
-### With Docker
+The container holds nothing but the server, with nothing to compile; it runs without administrator rights and restarts with the machine. Its configuration (`/etc/synkeus`) and data (`/var/lib/synkeus`) stay on the machine, in the same place as for the service.
 
-```bash
-docker build -t synkeus-server .
-docker run -d --name synkeus -p 8443:8443 -v synkeus-data:/data synkeus-server
-docker logs synkeus   # shows the certificate's fingerprint
-```
+If the server cannot reach GitHub, copy a version's `synkeus-server-…-linux-musl.tar.gz` archive to it and pass it to the script: `sudo sh installer-serveur.sh synkeus-server-….tar.gz`.
 
-Or with [`deploy/docker-compose.yml`](deploy/docker-compose.yml).
+To build the image yourself and manage the container with Docker Compose: [`deploy/docker-compose.yml`](deploy/docker-compose.yml).
 
 ### By hand
 

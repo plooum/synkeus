@@ -1,4 +1,10 @@
-# Serveur Synkeus avec Docker Compose : docker compose up -d
+# Pour ceux qui préfèrent compiler l'image et gérer eux-mêmes le conteneur.
+# Le plus simple reste installer-serveur.sh, qui propose aussi un conteneur.
+#
+# Mots de passe, à écrire dans un fichier .env à côté de celui-ci :
+#   SYNKEUS_ADMIN_PASSWORD='…'     tableau de bord
+#   SYNKEUS_SERVER_PASSWORD='…'    applications
+# Puis : docker compose up -d
 services:
   synkeus:
     build: ..
@@ -10,10 +16,9 @@ services:
     environment:
       # Longueur des numéros attribués (3 à 12 chiffres).
       SYNKEUS_ID_LENGTH: "9"
-      # Mot de passe exigé des clients (laisser vide pour aucun).
-      # Donnez son empreinte plutôt que le mot de passe, en doublant chaque « $ » :
-      #   docker compose run --rm -T synkeus --hash-password
-      SYNKEUS_SERVER_PASSWORD: ""
+      # Le mot de passe, ou son empreinte (--hash-password) entre apostrophes.
+      SYNKEUS_ADMIN_PASSWORD: "${SYNKEUS_ADMIN_PASSWORD:?à définir dans le fichier .env}"
+      SYNKEUS_SERVER_PASSWORD: "${SYNKEUS_SERVER_PASSWORD:?à définir dans le fichier .env}"
       # Noms inscrits dans le certificat auto-signé : voir synkeus-server.example.toml.
 
 volumes:

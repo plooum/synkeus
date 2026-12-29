@@ -26,6 +26,11 @@ BIN=/usr/local/bin/synkeus-server
 SERVICE=synkeus-server
 CONFIG=/etc/synkeus/synkeus-server.toml
 
+[ -f "/etc/systemd/system/$SERVICE.service" ] || {
+  echo "Pas de service $SERVICE ici : pour un conteneur, relancez installer-serveur.sh." >&2
+  exit 1
+}
+
 step() { printf '\n==> %s\n' "$*"; }
 
 version=${1:-}
