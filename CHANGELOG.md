@@ -23,7 +23,10 @@ Pour profiter des mises à jour, installez cette version à la main une dernièr
 **Serveur**
 
 - **Page de téléchargement** (`/telecharger`) : après un mot de passe de client, vos proches y trouvent l'application adaptée à leur appareil et l'adresse à saisir. Lien à copier depuis le tableau de bord.
-- **Installation en conteneur Docker** par le même script que le service : mêmes questions, rien à compiler, mise à jour en le relançant. Il accepte aussi une archive déjà téléchargée.
+- **Image Docker prête à l'emploi**, pour x86_64 et ARM64 : une commande pour l'installer, une pour la mettre à jour.
+- **Première configuration dans le navigateur** : la page demande l'adresse, le certificat et les mots de passe, protégée par un code affiché dans les messages du serveur. Avec `--setup`, déjà activé dans l'image ; `--reset-setup` la propose de nouveau.
+- **Adresse saisie sans `https://`** : le navigateur est renvoyé vers la bonne page au lieu d'une erreur.
+- Le script d'installation accepte une archive déjà téléchargée, et fonctionne quand `/tmp` interdit l'exécution.
 
 ## 0.10.0 — 2026-12-26
 

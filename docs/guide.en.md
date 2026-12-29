@@ -8,53 +8,47 @@ Three steps: [install the server](#1-install-the-server), [install a client](#2-
 
 ## 1. Install the server
 
-The server puts the computers in touch with each other. You need just one, on a Linux machine (x86_64 or ARM64) that all the others can reach: a rented server, or a machine at home.
+The server puts the computers in touch with each other. You need just one, on a machine that all the others can reach: a rented server, or a machine at home. That machine needs [Docker](https://docs.docker.com/engine/install/), and its **port 8443 (TCP)** open, at your hosting provider or on your router.
 
-### Before you start
-
-- **Port 8443 (TCP)** open to this machine, at your hosting provider or on your router.
-- **With a domain name** (recommended): point it to this machine, and also open **port 80** to get a Let's Encrypt certificate.
-- **Without a domain name**: the IP address is enough. Each client will have to approve the server's certificate once.
-
-### Run the script
-
-On the server:
+### Start the server
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/installer-serveur.sh
-sudo sh installer-serveur.sh
+docker run -d --name synkeus --restart unless-stopped -p 8443:8443 -v synkeus-data:/data plooum/synkeus-server
 ```
 
-It asks these questions; Enter accepts the value shown in brackets, and `o/n` means yes/no:
+Then show the first-time setup code:
+
+```bash
+docker logs synkeus
+```
+
+### Set it up
+
+Open `https://<server address>:8443/` in a browser. It shows a warning about the certificate: this is expected the first time. Enter the code, then answer:
 
 | Question | What to answer |
 |---|---|
-| *Comment installer le serveur* (how to install the server) | `1` (system service), unless you prefer a Docker container: `2` |
-| *Adresse du serveur* (server address) | The domain name (`synkeus.example.org`), otherwise the IP address |
-| *Port d'écoute* (listening port) | `8443`, unless you need another one |
-| *Certificat* (certificate) | `1` (Let's Encrypt) with a domain name, `2` (self-signed) with an IP address |
-| *Mot de passe d'administration* (administration password) | For you only: it opens the dashboard. Empty: generated |
-| *Mot de passe du serveur* (server password) | To give to the people who will use SynKeus. Empty: generated |
+| *Adresse* (address) | This machine's domain name or IP address, with the port: `synkeus.example.org:8443` |
+| *Certificat* (certificate) | *Automatique*, unless you have an HTTPS proxy (*Mon proxy HTTPS s'en charge*) or your own certificate (*J'ai mon certificat*) |
+| *Administration* (administration password) | For you only: it opens the dashboard. Empty: generated |
+| *Applications* (applications password) | To give to the people who will use SynKeus. Empty: generated |
 
-At the end, **write down what is displayed**: the address to enter in the clients, the generated passwords and, for a self-signed certificate, its fingerprint (*empreinte*). The server does not keep the passwords and cannot show them again.
+At the end, **write down what is displayed**: the address to enter in the applications, the generated passwords and the certificate's fingerprint (*empreinte*). The server does not keep the passwords and cannot show them again.
 
-### Check and administer
+### Administer
 
-Open `https://<server address>:8443/` and sign in with the administration password. This dashboard shows the online devices and the sessions, and lets you create one password per person or per group, which you can delete at any time.
-
-With a self-signed certificate, the browser shows a warning: this is expected.
+The same address then opens the dashboard, with the administration password. It shows the online devices and the sessions, and lets you create one password per person or per group, which you can delete at any time.
 
 ### Afterwards
 
 | To | Do this |
 |---|---|
-| Update the server | Run the script again and answer `n` to *Refaire sa configuration ?* (redo its configuration?) |
-| Change the address, certificate or passwords | Run the script again and answer `o` |
-| Switch between service and container | Run the script again, answer `o`, then make the other choice |
-| Read the server's messages | `sudo journalctl -u synkeus-server`, or `sudo docker logs synkeus-server` for a container |
-| Restart the server | `sudo systemctl restart synkeus-server`, or `sudo docker restart synkeus-server` |
+| Update the server | `docker pull plooum/synkeus-server`, `docker rm -f synkeus`, then the `docker run` command above: the data is in the `synkeus-data` volume |
+| Redo the setup | `docker exec synkeus /synkeus-server --reset-setup`, then `docker restart synkeus` |
+| Read the server's messages | `docker logs synkeus` |
+| Restart the server | `docker restart synkeus` |
 
-The configuration is in `/etc/synkeus/synkeus-server.toml` ([all options](../deploy/synkeus-server.example.toml), in French). For a manual installation, see the [README](../README.en.md#hosting-the-server).
+With Docker Compose and the [`docker-compose.yml`](../deploy/docker-compose.yml) file, updating is one line: `docker compose pull && docker compose up -d`. For a service without Docker (a script does it, Let's Encrypt certificate included) or a manual installation, see the [README](../README.en.md#hosting-the-server).
 
 ## 2. Install a client (Linux)
 

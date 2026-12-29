@@ -20,8 +20,8 @@ use crate::secret::Secret;
 
 /// Nom affiché pour le mot de passe du fichier de configuration.
 pub const CONFIG_NAME: &str = "Fichier de configuration";
-const MIN_LEN: usize = 8;
-const MAX_LEN: usize = 128;
+pub const MIN_LEN: usize = 8;
+pub const MAX_LEN: usize = 128;
 const MAX_NAME: usize = 64;
 /// Lettres et chiffres sans ambiguïté à la lecture (ni l/1, ni o/0).
 const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
@@ -308,7 +308,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// Quatre groupes de quatre caractères, par exemple `k7mq-x3fa-29tn-pwe4`
 /// (79 bits d'entropie), faciles à dicter.
-fn generate() -> String {
+pub fn generate() -> String {
     let mut rng = rand::rng();
     (0..4)
         .map(|_| {

@@ -101,30 +101,47 @@ Une seule base de code sert pour les trois systèmes. La capture d'écran ([xcap
 
 ## Héberger le serveur
 
-### Installation en un script (Linux)
+### Avec Docker (recommandé)
 
 Pas à pas dans le [guide de démarrage](docs/guide.md#1-installer-le-serveur).
 
-Sur un serveur Linux (x86_64 ou ARM64), connecté en terminal :
+```bash
+docker run -d --name synkeus --restart unless-stopped -p 8443:8443 -v synkeus-data:/data plooum/synkeus-server
+docker logs synkeus   # affiche le code de première configuration
+```
+
+Ouvrez ensuite `https://<adresse du serveur>:8443/` dans un navigateur et saisissez ce code : la page demande l'adresse du serveur, le certificat et les deux mots de passe (administration et applications ; laissez vide pour les générer), puis le serveur démarre. Sans le code, personne ne peut le configurer à votre place. Pour le certificat, au choix :
+
+- **automatique** (auto-signé) : rien à fournir, chaque application approuve une fois l'empreinte affichée ;
+- **votre proxy HTTPS** (Caddy, nginx, Traefik…), avec votre nom de domaine ;
+- **vos propres fichiers PEM**, à choisir dans la page.
+
+L'image existe pour x86_64 et ARM64. Elle ne contient que le serveur, qui tourne sans droits d'administration ; tout ce qu'il garde est dans le volume `synkeus-data`. Avec Docker Compose, prenez [`deploy/docker-compose.yml`](deploy/docker-compose.yml) ; la mise à jour tient alors en une commande :
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Pour refaire la configuration (mot de passe d'administration oublié, nouvelle adresse), sans perdre les numéros ni les mots de passe des clients :
+
+```bash
+docker exec synkeus /synkeus-server --reset-setup && docker restart synkeus
+```
+
+Pour fabriquer l'image depuis les sources : `docker build -t plooum/synkeus-server .`
+
+### Sans Docker, en un script (Linux)
+
+Sur un serveur Linux avec systemd (x86_64 ou ARM64), connecté en terminal :
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/installer-serveur.sh
 sudo sh installer-serveur.sh
 ```
 
-Le [script](deploy/installer-serveur.sh) installe le serveur, au choix, en **service du système** ou en **conteneur Docker**. Il demande l'adresse du serveur, le port, le certificat et les deux mots de passe (administration et applications ; laissez vide pour les générer), puis s'occupe du reste : binaire vérifié par sa somme SHA-256, compte système, configuration, service ou conteneur (et Docker s'il manque), et ouverture du port dans `ufw` ou `firewalld`. Il affiche à la fin l'adresse à saisir dans l'application. Pour le certificat, au choix :
+Le [script](deploy/installer-serveur.sh) pose les mêmes questions, puis s'occupe du reste : binaire vérifié par sa somme SHA-256, compte système, configuration, service, et ouverture du port dans `ufw` ou `firewalld`. Il sait aussi obtenir et renouveler un certificat **Let's Encrypt**, avec un nom de domaine qui désigne ce serveur et le port 80 joignable d'Internet. Il affiche à la fin l'adresse à saisir dans l'application.
 
-- **Let's Encrypt** : obtenu et renouvelé automatiquement, avec un nom de domaine qui désigne ce serveur et le port 80 joignable d'Internet ;
-- **auto-signé** : sans nom de domaine, chaque application approuve une fois l'empreinte affichée ;
-- **vos propres fichiers PEM**, ou **aucun** derrière un proxy inverse HTTPS.
-
-Relancez-le pour mettre à jour le serveur, refaire sa configuration, ou passer du service au conteneur et inversement : les numéros attribués et les mots de passe créés depuis le tableau de bord sont conservés.
-
-Le conteneur ne contient que le serveur, sans rien à compiler ; il tourne sans droits d'administration et redémarre avec la machine. Sa configuration (`/etc/synkeus`) et ses données (`/var/lib/synkeus`) restent sur la machine, au même endroit que pour le service.
-
-Sans accès à GitHub depuis le serveur, copiez-y l'archive `synkeus-server-…-linux-musl.tar.gz` d'une version et donnez-la au script : `sudo sh installer-serveur.sh synkeus-server-….tar.gz`.
-
-Pour compiler l'image vous-même et gérer le conteneur avec Docker Compose : [`deploy/docker-compose.yml`](deploy/docker-compose.yml).
+Relancez-le pour mettre à jour le serveur ou refaire sa configuration : les numéros attribués et les mots de passe créés depuis le tableau de bord sont conservés. Sans accès à GitHub depuis le serveur, donnez-lui l'archive d'une version : `sudo sh installer-serveur.sh synkeus-server-….tar.gz`.
 
 ### À la main
 

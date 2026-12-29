@@ -73,6 +73,14 @@ fn generate(names: &[String], cert_path: &Path, key_path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Le client commence-t-il une connexion TLS ? Lu sans rien consommer.
+pub async fn starts_tls(tcp: &tokio::net::TcpStream) -> bool {
+    let mut first = [0u8; 1];
+    let peek = tokio::time::timeout(std::time::Duration::from_secs(10), tcp.peek(&mut first));
+    // 22 : message « handshake », le premier de TLS.
+    !matches!(peek.await, Ok(Ok(1)) if first[0] != 22)
+}
+
 fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     #[cfg(unix)]
     {

@@ -90,22 +90,41 @@ The repository is a Cargo workspace:
 
 ## Hosting the server
 
-### Guided installation (Linux)
+### With Docker (recommended)
 
-On a Linux server (x86_64 or ARM64), from a terminal:
+Step by step in the [getting started guide](docs/guide.en.md#1-install-the-server).
+
+```bash
+docker run -d --name synkeus --restart unless-stopped -p 8443:8443 -v synkeus-data:/data plooum/synkeus-server
+docker logs synkeus   # shows the first-time setup code
+```
+
+Then open `https://<server address>:8443/` in a browser and enter that code: the page (in French; the [guide](docs/guide.en.md#set-it-up) translates it) asks for the server's address, the certificate and both passwords, then the server starts. Without the code, nobody can set it up in your place. For the certificate: automatic (self-signed), your own HTTPS reverse proxy, or your own PEM files.
+
+The image exists for x86_64 and ARM64. It holds nothing but the server, which runs without administrator rights; everything it keeps is in the `synkeus-data` volume. With Docker Compose, use [`deploy/docker-compose.yml`](deploy/docker-compose.yml); updating is then a single command:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+To redo the setup (forgotten administration password, new address) without losing the numbers or the clients' passwords:
+
+```bash
+docker exec synkeus /synkeus-server --reset-setup && docker restart synkeus
+```
+
+To build the image from source: `docker build -t plooum/synkeus-server .`
+
+### Without Docker, with one script (Linux)
+
+On a Linux server with systemd (x86_64 or ARM64), from a terminal:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/installer-serveur.sh
 sudo sh installer-serveur.sh
 ```
 
-The [guide](docs/guide.en.md#1-install-the-server) translates its questions. The script installs the server either as a **system service** or in a **Docker container**, as you choose. It takes care of the binary (SHA-256 checked), the certificate (Let's Encrypt with automatic renewal, self-signed, your own files, or none behind an HTTPS reverse proxy), the passwords, the service or the container (and Docker if it is missing) and the firewall. Run it again to update the server, redo its configuration, or switch between service and container.
-
-The container holds nothing but the server, with nothing to compile; it runs without administrator rights and restarts with the machine. Its configuration (`/etc/synkeus`) and data (`/var/lib/synkeus`) stay on the machine, in the same place as for the service.
-
-If the server cannot reach GitHub, copy a version's `synkeus-server-…-linux-musl.tar.gz` archive to it and pass it to the script: `sudo sh installer-serveur.sh synkeus-server-….tar.gz`.
-
-To build the image yourself and manage the container with Docker Compose: [`deploy/docker-compose.yml`](deploy/docker-compose.yml).
+The script asks the same questions (in French), then takes care of the rest: binary (SHA-256 checked), system account, configuration, service and firewall. It can also get and renew a **Let's Encrypt** certificate, with a domain name that points to this server and port 80 reachable from the Internet. Run it again to update the server or redo its configuration. If the server cannot reach GitHub, give it a version's archive: `sudo sh installer-serveur.sh synkeus-server-….tar.gz`.
 
 ### By hand
 

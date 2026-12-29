@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SynKeus — première configuration</title>
+  <link rel="icon" href="logo.png">
+  <link rel="stylesheet" href="tableau.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><img src="logo.png" alt="" width="32" height="32"><span>Syn<span class="brand-k">K</span>eus</span><small class="muted">première configuration</small></div>
+  </header>
+
+  <main class="installation">
+    <section id="step-code" class="card">
+      <h1>Bienvenue</h1>
+      <p class="muted">Votre serveur est installé. Pour prouver qu'il est à vous, saisissez le code affiché dans ses messages :</p>
+      <pre class="command">docker logs synkeus</pre>
+      <form id="code-form">
+        <label>Code de première configuration
+          <input id="code" class="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" required autofocus>
+        </label>
+        <button class="btn btn-primary" type="submit">Continuer</button>
+        <p id="code-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <form id="step-form" class="card" hidden>
+      <h1>Configurer le serveur</h1>
+
+      <h2>Adresse</h2>
+      <label>Adresse à saisir dans les applications
+        <input id="address" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="262" required>
+      </label>
+      <p class="muted">Nom de domaine ou adresse IP, avec le port. Vos proches doivent pouvoir la joindre depuis chez eux.</p>
+
+      <h2>Certificat</h2>
+      <label class="choice"><input type="radio" name="certificat" value="auto" checked>
+        <span><strong>Automatique</strong><small class="muted">Rien à fournir. Chaque application demandera une fois d'approuver l'empreinte du serveur.</small></span></label>
+      <label class="choice"><input type="radio" name="certificat" value="proxy">
+        <span><strong>Mon proxy HTTPS s'en charge</strong><small class="muted">Caddy, nginx, Traefik… avec votre nom de domaine. Il doit transmettre les WebSocket.</small></span></label>
+      <label class="choice"><input type="radio" name="certificat" value="fichiers">
+        <span><strong>J'ai mon certificat</strong><small class="muted">Deux fichiers PEM, par exemple de Let's Encrypt.</small></span></label>
+      <div id="files" class="files" hidden>
+        <label>Certificat, chaîne complète (fullchain.pem)<input id="cert" type="file"></label>
+        <label>Clé privée (privkey.pem)<input id="key" type="file"></label>
+      </div>
+      <p id="proxy-note" class="warning" hidden>Le serveur répondra ensuite en HTTP simple : son port ne doit être joignable que par votre proxy.</p>
+
+      <h2>Mots de passe</h2>
+      <label>Administration, pour vous seul
+        <input id="admin" type="password" autocomplete="new-password" maxlength="128" placeholder="Laisser vide pour en générer un">
+      </label>
+      <label>Applications, à donner à vos proches
+        <input id="client" type="password" autocomplete="new-password" maxlength="128" placeholder="Laisser vide pour en générer un">
+      </label>
+
+      <button id="save" class="btn btn-primary" type="submit">Terminer</button>
+      <p id="form-error" class="error" role="alert" hidden></p>
+    </form>
+
+    <section id="step-done" class="card" hidden>
+      <h1>Votre serveur est prêt</h1>
+      <p class="muted">Notez ces informations maintenant : les mots de passe ne seront plus affichés.</p>
+      <dl id="summary" class="summary"></dl>
+      <div class="row-actions">
+        <button id="copy" class="btn btn-ghost" type="button">Tout copier</button>
+        <a id="open" class="btn btn-primary" href="/">Ouvrir le tableau de bord</a>
+      </div>
+      <p id="next" class="muted"></p>
+    </section>
+  </main>
+
+  <footer class="footer muted">SynKeus · logiciel libre</footer>
+  <script src="installation.js"></script>
+</body>
+</html>

@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -114,6 +115,25 @@ jobs:
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       matrix: ${{ needs.draft.outputs.servers }}
+
+  # Image Docker du serveur, faite des binaires statiques de la release, dans le
+  # registre du dépôt (ghcr.io) : elle marche aussi dans une copie du projet.
+  image:
+    name: Image Docker du serveur
+    needs: servers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Fabriquer et publier
+        run: |
+          gh release download "$TAG" --dir archives --pattern 'synkeus-server-*-unknown-linux-musl.tar.gz'
+          # Les deux types de processeur, ou rien : « latest » doit convenir partout.
+          [ "$(ls archives | wc -l)" = 2 ] || { echo "::error::il manque une archive du serveur"; exit 1; }
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          PUBLIER=1 sh deploy/image.sh archives "${TAG#v}" "ghcr.io/${GITHUB_REPOSITORY,,}-server"
 
   macos:
     name: macOS

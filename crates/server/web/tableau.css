@@ -156,3 +156,33 @@ main.telecharger { max-width: 720px; }
   padding: .3rem .6rem; border-radius: 8px; background: var(--bg); color: var(--accent-strong); border: 1px solid var(--border); user-select: all;
 }
 .btn:disabled { opacity: .6; cursor: default; }
+
+/* ------------------------------------------------ première configuration (installation.html) */
+main.installation { max-width: 640px; }
+.installation form { display: grid; gap: .8rem; }
+.installation form.card { gap: .7rem; }
+.installation h2 { margin: 1rem 0 0; }
+.installation p { margin: 0; }
+.installation #code-form { margin-top: 1rem; }
+.command {
+  margin: .8rem 0 0; padding: .6rem .8rem; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+  font-family: ui-monospace, "DejaVu Sans Mono", Consolas, monospace; user-select: all; overflow-x: auto;
+}
+.code { font-size: 1.3rem; letter-spacing: .12em; text-transform: uppercase; }
+.choice {
+  grid-template-columns: auto 1fr; align-items: start; gap: .7rem; padding: .7rem .8rem; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 12px;
+}
+.choice:has(:checked) { border-color: var(--accent); background: var(--chip); }
+.choice input { margin: .2rem 0 0; accent-color: var(--accent); }
+.choice span { display: grid; gap: .15rem; }
+.choice small { font-weight: 400; font-size: .85rem; }
+.files { display: grid; gap: .7rem; padding: .2rem 0 .2rem 1rem; border-left: 2px solid var(--border); }
+#save { margin-top: .6rem; }
+.summary { margin: 1rem 0 0; display: grid; gap: .2rem; }
+.summary dt { font-size: .85rem; color: var(--muted); margin-top: .6rem; }
+.summary dd {
+  margin: 0; font-family: ui-monospace, "DejaVu Sans Mono", Consolas, monospace; color: var(--accent-strong);
+  overflow-wrap: anywhere; user-select: all;
+}
+.installation #next { margin-top: 1rem; }
