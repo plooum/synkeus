@@ -232,6 +232,17 @@ impl Test {
 
         let expected = "Bonjour, Zoé ! à@ù {1+2=3} € ~#";
         self.type_text(expected);
+        // Verr. Maj enclenchée chez le contrôleur seul : majuscules sans Maj,
+        // et minuscule avec.
+        for c in " VERR 12 ".chars() {
+            self.tap(&c.to_string());
+        }
+        self.key("Shift", "ShiftLeft", true);
+        self.tap("a");
+        self.tap("B");
+        self.key("Shift", "ShiftLeft", false);
+        self.tap("c");
+        let expected = format!("{expected} VERR 12 aBc");
         self.tap("Enter");
         // Touche tenue enfoncée : répétée, comme sur un vrai clavier.
         self.key("x", "KeyX", true);

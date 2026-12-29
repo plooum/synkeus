@@ -5,6 +5,7 @@
 #   curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/installer-serveur.sh
 #   sudo sh installer-serveur.sh            # dernière version publiée
 #   sudo sh installer-serveur.sh 0.10.0      # version précise
+#   sudo sh installer-serveur.sh synkeus-server-….tar.gz   # archive déjà là
 #
 # Le script télécharge le binaire statique de la release GitHub, vérifie sa
 # somme SHA-256, crée le compte « synkeus », la configuration (mots de passe
@@ -189,6 +190,20 @@ ask_letsencrypt() {
 
 # --- Installation ---
 
+# Prépare le binaire dans $new.
+fetch() {
+  if [ -n "$archive" ]; then
+    step "Archive $archive"
+    tar xzf "$archive" -C "$tmp" || die "archive illisible"
+    new=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d -name 'synkeus-server-*' | head -n 1)
+    [ -n "$new" ] && [ -f "$new/synkeus-server" ] || die "ce n'est pas une archive du serveur SynKeus"
+  else
+    download
+  fi
+  "$new/synkeus-server" --help 2>/dev/null | grep -q -- --hash-password \
+    || die "ce serveur ne fonctionne pas ici : version trop ancienne (0.8.0 au moins) ou autre système"
+}
+
 download() {
   if [ -z "$version" ]; then
     version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
@@ -206,8 +221,6 @@ download() {
     tar xzf "$name.tar.gz"
   ) || die "téléchargement ou vérification impossible"
   new=$tmp/$name
-  "$new/synkeus-server" --help | grep -q -- --hash-password \
-    || die "la version $version est trop ancienne pour ce script (0.8.0 au moins)"
 }
 
 install_files() {
@@ -413,8 +426,9 @@ summary() {
 }
 
 main() {
-  version=${1:-}
-  version=${version#v}
+  version=
+  archive=
+  if [ -f "${1:-}" ]; then archive=$1; else version=${1:-}; version=${version#v}; fi
   warning=
   email=
   [ "$(id -u)" -eq 0 ] || die "à lancer en administrateur : sudo sh installer-serveur.sh"
@@ -433,13 +447,14 @@ main() {
   exec 3</dev/tty
   trap cleanup EXIT
   trap 'exit 130' INT TERM HUP
-  tmp=$(mktemp -d)
+  # Pas dans /tmp : des serveurs y interdisent l'exécution.
+  tmp=$(mktemp -d /var/lib/synkeus-installation.XXXXXX)
 
   say "Installation du serveur relais SynKeus"
   if [ -f "$CONFIG" ]; then
     say "Un serveur est déjà configuré sur cette machine."
     if ! yes "Refaire sa configuration ? Sinon, il est seulement mis à jour" n; then
-      download
+      fetch
       install_files
       "$BIN" --config "$CONFIG" --hash-config
       start_service
@@ -465,7 +480,7 @@ main() {
     say "  Il doit être différent du mot de passe d'administration."
   done
 
-  download
+  fetch
   install_files
   case $tls in
     letsencrypt)

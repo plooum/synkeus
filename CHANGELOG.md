@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 0.11.0 — à paraître
+## 1.0.0 — à paraître
 
 Pour profiter des mises à jour, installez cette version à la main une dernière fois, et mettez aussi le serveur à jour.
 
@@ -16,6 +16,17 @@ Pour profiter des mises à jour, installez cette version à la main une dernièr
 - **Ordinateurs sans surveillance** (Windows, Linux) : en option, le service système installe lui-même les mises à jour quand aucune session n'est en cours.
 - **Curseurs colorés facultatifs** en accès sans surveillance : la flèche et le nom d'un contrôleur entré avec le mot de passe d'accès peuvent rester cachés sur l'ordinateur contrôlé. Le service système les cache par défaut (y compris après une mise à jour), l'application les montre. À régler dans l'onglet Réglages, séparément pour l'application et pour le service.
 - **Majuscules et Verr. Maj sur un ordinateur Linux contrôlé** (X11) : majuscules, chiffres et signes passent par leur vraie touche. Des programmes les ignoraient, comme la fenêtre d'une machine virtuelle. Le caractère est aussi le bon quand Verr. Maj n'est enclenchée que d'un côté.
+- **Accents composés** : « ^ » puis « e » donne « ê », de même pour le tréma, le tilde… Seule la lettre nue arrivait. Dans l'application et le client web.
+- **Touches spéciales** : Maj+Alt (pris pour la touche Windows) et Maj+Tab (perdu) depuis un ordinateur Linux, touche Menu vers un ordinateur Linux, Maj qui pouvait rester enfoncée depuis Chrome.
+- **Verr. Maj vers Windows et macOS** : les majuscules passent par leur vraie touche, comme sous Linux, pour les programmes qui lisent les touches et non le texte.
+
+**Serveur**
+
+- **Page de téléchargement** (`/telecharger`) : après un mot de passe de client, vos proches y trouvent l'application adaptée à leur appareil et l'adresse à saisir. Lien à copier depuis le tableau de bord.
+- **Image Docker prête à l'emploi**, pour x86_64 et ARM64 : une commande pour l'installer, une pour la mettre à jour.
+- **Première configuration dans le navigateur** : la page demande l'adresse, le certificat et les mots de passe, protégée par un code affiché dans les messages du serveur. Avec `--setup`, déjà activé dans l'image ; `--reset-setup` la propose de nouveau.
+- **Adresse saisie sans `https://`** : le navigateur est renvoyé vers la bonne page au lieu d'une erreur.
+- Le script d'installation accepte une archive déjà téléchargée, et fonctionne quand `/tmp` interdit l'exécution.
 
 ## 0.10.0 — 2026-12-26
 

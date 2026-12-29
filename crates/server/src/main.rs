@@ -9,6 +9,7 @@ mod hub;
 mod ids;
 mod maj;
 mod secret;
+mod setup;
 mod tls;
 
 use std::sync::Arc;
@@ -33,6 +34,12 @@ async fn main() -> Result<()> {
     }
     if args.hash_config {
         return config::hash_config(&args);
+    }
+    if args.reset_setup {
+        return config::reset_setup(&args);
+    }
+    if let Some(target) = args.setup_target() {
+        setup::run(target).await?;
     }
     let cfg = Arc::new(Config::load(args)?);
     std::fs::create_dir_all(&cfg.data_dir)
@@ -84,8 +91,8 @@ async fn main() -> Result<()> {
         tracing::info!("tableau de bord désactivé : définissez admin_password pour l'activer");
     }
     let updates = maj::Updates::new(&cfg.data_dir);
-    match updates.version() {
-        Some(v) => tracing::info!("mise à jour proposée aux applications : version {v}"),
+    match updates.catalog() {
+        Some(c) => tracing::info!("mise à jour proposée aux applications : version {}", c.version),
         None => tracing::info!(
             "aucune mise à jour proposée aux applications ({})",
             updates.dir().display()
@@ -121,6 +128,8 @@ async fn main() -> Result<()> {
         tokio::spawn(async move {
             match acceptor {
                 None => http::serve(tcp, addr, shared).await,
+                // Adresse saisie sans « https:// » dans un navigateur.
+                Some(_) if !tls::starts_tls(&tcp).await => http::redirect(tcp).await,
                 Some(acceptor) => match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await {
                     Ok(Ok(stream)) => http::serve(stream, addr, shared).await,
                     Ok(Err(e)) => tracing::debug!("{addr} : poignée de main TLS échouée : {e}"),

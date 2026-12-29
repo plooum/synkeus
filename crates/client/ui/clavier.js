@@ -12,6 +12,8 @@
 //   seule.
 // - Un Mac ne signale pas le relâchement d'une touche pressée avec Commande :
 //   elle est relâchée aussitôt.
+// - Accent circonflexe, tréma… : le navigateur compose « ê » dans un champ
+//   invisible (`composes`), et c'est la lettre obtenue qui part (`text`).
 
 'use strict';
 
@@ -33,12 +35,65 @@ class RemoteKeyboard {
   }
 
   event(e, down) {
+    this.syncShift(e);
     if (down) this.down(e);
     else this.up(e);
   }
 
+  /** Événement du navigateur, à transmettre ou à laisser au champ invisible. */
+  handle(e, down) {
+    e.stopPropagation();
+    if (down && this.composes(e)) {
+      this.syncShift(e);
+      return;
+    }
+    // « Unidentified » : clavier d'un téléphone, lu par tactile.js.
+    if (keyName(e) === 'Unidentified') return;
+    e.preventDefault();
+    this.event(e, down);
+  }
+
+  /** Place le champ invisible dans `stage`, et lui donne son focus. */
+  attach(stage) {
+    const field = document.createElement('textarea');
+    field.tabIndex = -1;
+    field.spellcheck = false;
+    for (const name of ['autocapitalize', 'autocorrect', 'autocomplete']) field.setAttribute(name, 'off');
+    field.ariaLabel = "Clavier de l'ordinateur distant";
+    field.style.cssText = 'position:absolute;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;resize:none;pointer-events:none';
+    const take = () => {
+      this.text(field.value);
+      field.value = '';
+    };
+    field.addEventListener('input', (e) => e.isComposing || take());
+    // Certains moteurs n'envoient plus rien après la fin de la composition.
+    field.addEventListener('compositionend', () => setTimeout(take));
+    stage.append(field);
+    stage.addEventListener('focus', () => field.focus({ preventScroll: true }));
+  }
+
+  /** Touche à laisser au champ invisible : accent, ou lettre qui le suit. */
+  composes(e) {
+    return e.key === 'Dead' || e.isComposing || e.keyCode === 229;
+  }
+
+  /** Texte composé par le champ invisible. */
+  text(text) {
+    for (const key of text) {
+      this.send({ type: 'key', key, code: 'Text', down: true });
+      this.send({ type: 'key', key, code: 'Text', down: false });
+    }
+  }
+
+  /** Chrome ne signale pas toujours Maj relâchée pendant une composition. */
+  syncShift(e) {
+    if (e.shiftKey !== false || e.key === 'Shift') return;
+    for (const [code, key] of [...this.pressed]) if (key === 'Shift') this.release(code);
+  }
+
   down(e) {
-    const { key, code } = e;
+    const { code } = e;
+    const key = keyName(e);
     if (key === 'AltGraph') {
       this.altGraph = true;
       this.release('ControlLeft');
@@ -117,6 +172,13 @@ class RemoteKeyboard {
     for (const [key, code] of keys) this.press(key, code);
     for (const [, code] of keys.reverse()) this.release(code);
   }
+}
+
+// Sous Linux, Maj change le nom de deux touches : Alt devient « Meta », et Tab
+// n'en a plus dans l'application.
+function keyName({ key, code, shiftKey }) {
+  if (key === 'Meta' && shiftKey && /^Alt/.test(code)) return 'Alt';
+  return key === 'Unidentified' && code === 'Tab' ? 'Tab' : key;
 }
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'OS', 'CapsLock', 'Fn']);

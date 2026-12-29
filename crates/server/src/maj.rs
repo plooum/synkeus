@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use synkeus_update::{CATALOG_FILE, safe_name};
+use synkeus_update::{CATALOG_FILE, Catalog, safe_name};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
@@ -36,11 +36,11 @@ impl Updates {
         &self.dir
     }
 
-    /// Version déposée, si les applications l'accepteront.
-    pub fn version(&self) -> Option<String> {
+    /// Catalogue déposé, si les applications l'accepteront.
+    pub fn catalog(&self) -> Option<Catalog> {
         let signed = std::fs::read(self.dir.join(CATALOG_FILE)).ok()?;
         match synkeus_update::open(&signed) {
-            Ok(catalog) => Some(catalog.version),
+            Ok(catalog) => Some(catalog),
             Err(e) => {
                 tracing::warn!("mise à jour ignorée par les applications : {e:#}");
                 None
@@ -59,7 +59,7 @@ impl Updates {
         if name != CATALOG_FILE {
             tracing::info!("{addr} : téléchargement de {name}");
         }
-        if stream.write_all(&head("200 OK", size)).await.is_err() {
+        if stream.write_all(&head_for(name, size)).await.is_err() {
             return;
         }
         let mut buf = vec![0u8; 64 * 1024];
@@ -87,9 +87,27 @@ impl Updates {
     }
 }
 
+/// En-tête d'un fichier : un navigateur l'enregistre sans chercher à l'afficher,
+/// et Android reconnaît une application à installer.
+fn head_for(name: &str, len: u64) -> Vec<u8> {
+    typed("200 OK", mime(name), len)
+}
+
+fn mime(name: &str) -> &'static str {
+    if name.ends_with(".apk") {
+        "application/vnd.android.package-archive"
+    } else {
+        "application/octet-stream"
+    }
+}
+
 fn head(status: &str, len: u64) -> Vec<u8> {
+    typed(status, mime(""), len)
+}
+
+fn typed(status: &str, mime: &str, len: u64) -> Vec<u8> {
     format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nContent-Length: {len}\r\n\
+        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {len}\r\n\
          Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n"
     )
     .into_bytes()

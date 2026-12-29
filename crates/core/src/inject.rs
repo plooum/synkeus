@@ -206,6 +206,8 @@ mod other {
             "Insert" => Key::Insert,
             "PrintScreen" => Key::PrintScr,
             "Pause" => Key::Pause,
+            // Keysym `Menu`, sans nom dans enigo.
+            "ContextMenu" => Key::Other(0xff67),
             "F1" => Key::F1,
             "F2" => Key::F2,
             "F3" => Key::F3,
@@ -240,6 +242,7 @@ mod other {
             assert_eq!(map_key("a"), Some(Key::Unicode('a')));
             assert_eq!(map_key("é"), Some(Key::Unicode('é')));
             assert_eq!(map_key("Enter"), Some(Key::Return));
+            assert_eq!(map_key("ContextMenu"), Some(Key::Other(0xff67)));
             assert_eq!(map_key("Dead"), None);
             assert_eq!(map_key("CapsLock"), None);
             assert_eq!(map_key("AltGraph"), None);

@@ -1,19 +1,20 @@
-# Image du serveur relais Synkeus.
-#   docker build -t synkeus-server .
-#   docker run -d -p 8443:8443 -v synkeus-data:/data synkeus-server
-FROM rust:1-bookworm AS build
+# Image du serveur relais SynKeus, compilée depuis les sources (l'image publiée
+# est faite des mêmes binaires statiques, par deploy/image.sh).
+#   docker build -t plooum/synkeus-server .
+#   docker run -d --name synkeus -p 8443:8443 -v synkeus-data:/data plooum/synkeus-server
+#   docker logs synkeus     # code de première configuration
+FROM rust:1-alpine AS build
+RUN apk add --no-cache musl-dev perl make cmake
 WORKDIR /src
 COPY . .
-RUN cargo build --release --locked -p synkeus-server
+RUN cargo build --release --locked -p synkeus-server && mkdir /data
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --home /data --shell /usr/sbin/nologin synkeus \
-    && mkdir /data && chown synkeus /data
-COPY --from=build /src/target/release/synkeus-server /usr/local/bin/synkeus-server
-USER synkeus
+FROM scratch
+COPY --from=build /src/target/release/synkeus-server /synkeus-server
+COPY --from=build --chown=10001:10001 /data /data
+USER 10001:10001
 VOLUME /data
 EXPOSE 8443
-ENV SYNKEUS_DATA_DIR=/data SYNKEUS_LISTEN=0.0.0.0:8443
-ENTRYPOINT ["synkeus-server"]
+ENV SYNKEUS_CONFIG=/data/synkeus-server.toml SYNKEUS_DATA_DIR=/data SYNKEUS_SETUP=true
+STOPSIGNAL SIGINT
+ENTRYPOINT ["/synkeus-server"]

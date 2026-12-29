@@ -947,16 +947,16 @@ canvas.addEventListener('wheel', (e) => {
 
 const keyboard = new RemoteKeyboard(input);
 function onKey(e, down) {
-  // « Unidentified » : clavier d'un téléphone, lu par tactile.js.
-  if (!viewing() || document.querySelector('dialog[open]') || e.isComposing || e.key === 'Unidentified') return;
+  if (!viewing() || document.querySelector('dialog[open]')) return;
   // La saisie dans le panneau (chat) reste locale.
   if (e.target instanceof Element && e.target.closest('#session-panel')) return;
-  e.preventDefault();
-  e.stopPropagation();
-  keyboard.event(e, down);
+  keyboard.handle(e, down);
 }
 document.addEventListener('keydown', (e) => onKey(e, true), true);
 document.addEventListener('keyup', (e) => onKey(e, false), true);
+
+// Sur un écran tactile, tactile.js a son propre champ.
+if (!TOUCH) keyboard.attach($('viewer-stage'));
 
 // Rien ne doit rester enfoncé quand la fenêtre perd le focus.
 function releaseAll() {

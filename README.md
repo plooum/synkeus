@@ -101,9 +101,36 @@ Une seule base de code sert pour les trois systèmes. La capture d'écran ([xcap
 
 ## Héberger le serveur
 
-### Installation guidée (Linux)
+### Avec Docker (recommandé)
 
 Pas à pas dans le [guide de démarrage](docs/guide.md#1-installer-le-serveur).
+
+```bash
+docker run -d --name synkeus --restart unless-stopped -p 8443:8443 -v synkeus-data:/data plooum/synkeus-server
+docker logs synkeus   # affiche le code de première configuration
+```
+
+Ouvrez ensuite `https://<adresse du serveur>:8443/` dans un navigateur et saisissez ce code : la page demande l'adresse du serveur, le certificat et les deux mots de passe (administration et applications ; laissez vide pour les générer), puis le serveur démarre. Sans le code, personne ne peut le configurer à votre place. Pour le certificat, au choix :
+
+- **automatique** (auto-signé) : rien à fournir, chaque application approuve une fois l'empreinte affichée ;
+- **votre proxy HTTPS** (Caddy, nginx, Traefik…), avec votre nom de domaine ;
+- **vos propres fichiers PEM**, à choisir dans la page.
+
+L'image existe pour x86_64 et ARM64. Elle ne contient que le serveur, qui tourne sans droits d'administration ; tout ce qu'il garde est dans le volume `synkeus-data`. Avec Docker Compose, prenez [`deploy/docker-compose.yml`](deploy/docker-compose.yml) ; la mise à jour tient alors en une commande :
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Pour refaire la configuration (mot de passe d'administration oublié, nouvelle adresse), sans perdre les numéros ni les mots de passe des clients :
+
+```bash
+docker exec synkeus /synkeus-server --reset-setup && docker restart synkeus
+```
+
+Pour fabriquer l'image depuis les sources : `docker build -t plooum/synkeus-server .`
+
+### Sans Docker, en un script (Linux)
 
 Sur un serveur Linux avec systemd (x86_64 ou ARM64), connecté en terminal :
 
@@ -112,23 +139,9 @@ curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/install
 sudo sh installer-serveur.sh
 ```
 
-Le [script](deploy/installer-serveur.sh) demande l'adresse du serveur, le port, le certificat et les deux mots de passe (administration et applications ; laissez vide pour les générer), puis s'occupe du reste : binaire vérifié par sa somme SHA-256, compte système, configuration, service, et ouverture du port dans `ufw` ou `firewalld`. Il affiche à la fin l'adresse à saisir dans l'application. Pour le certificat, au choix :
+Le [script](deploy/installer-serveur.sh) pose les mêmes questions, puis s'occupe du reste : binaire vérifié par sa somme SHA-256, compte système, configuration, service, et ouverture du port dans `ufw` ou `firewalld`. Il sait aussi obtenir et renouveler un certificat **Let's Encrypt**, avec un nom de domaine qui désigne ce serveur et le port 80 joignable d'Internet. Il affiche à la fin l'adresse à saisir dans l'application.
 
-- **Let's Encrypt** : obtenu et renouvelé automatiquement, avec un nom de domaine qui désigne ce serveur et le port 80 joignable d'Internet ;
-- **auto-signé** : sans nom de domaine, chaque application approuve une fois l'empreinte affichée ;
-- **vos propres fichiers PEM**, ou **aucun** derrière un proxy inverse HTTPS.
-
-Relancez-le pour mettre à jour le serveur ou refaire sa configuration : les numéros attribués et les mots de passe créés depuis le tableau de bord sont conservés.
-
-### Avec Docker
-
-```bash
-docker build -t synkeus-server .
-docker run -d --name synkeus -p 8443:8443 -v synkeus-data:/data synkeus-server
-docker logs synkeus   # affiche l'empreinte du certificat
-```
-
-Ou avec [`deploy/docker-compose.yml`](deploy/docker-compose.yml).
+Relancez-le pour mettre à jour le serveur ou refaire sa configuration : les numéros attribués et les mots de passe créés depuis le tableau de bord sont conservés. Sans accès à GitHub depuis le serveur, donnez-lui l'archive d'une version : `sudo sh installer-serveur.sh synkeus-server-….tar.gz`.
 
 ### À la main
 
@@ -174,6 +187,12 @@ Elle montre en direct les appareils en ligne (nom, numéro, mot de passe utilis�
 Elle gère aussi les **mots de passe des clients** : un par client ou par groupe de clients (« Famille Martin », « Bureau »…). À la création, choisissez le mot de passe ou laissez-le générer (par exemple `k7mq-x3fa-29tn-pwe4`) ; il n'est montré qu'une fois, le serveur n'en garde qu'une empreinte Argon2id (`mots-de-passe.json` dans le dossier des données). La liste indique la date de dernière connexion et les appareils en ligne avec chacun. Supprimer un mot de passe déconnecte ces appareils, qui affichent « mot de passe du serveur incorrect ». Le mot de passe `password` du fichier de configuration reste accepté à côté ; sans aucun mot de passe, le serveur est ouvert à tous.
 
 Depuis ce tableau de bord, **« Prendre la main »** ouvre le client web : on contrôle un ordinateur depuis le navigateur, sans rien installer (contrôleur seul : le navigateur ne partage pas son écran). Le chiffrement de bout en bout est le même que celui de l'application, compilé en WebAssembly ([`crates/web`](crates/web)) : code de sécurité à vérifier, ou mot de passe d'accès sans surveillance. La vidéo est décodée par WebCodecs (H.264, sinon JPEG). Le module WebAssembly est intégré au binaire du serveur ; après une modification de `crates/web`, `crates/e2e` ou `crates/proto`, reconstruisez-le avec [`crates/web/construire.sh`](crates/web/construire.sh).
+
+### Page de téléchargement
+
+`https://synkeus.exemple.org:8443/telecharger` donne les applications à vos proches, sans passer par GitHub. La page demande **un mot de passe de client**, celui qui servira ensuite dans l'application, puis propose d'abord le paquet de l'appareil et l'adresse de serveur à saisir. Le tableau de bord en copie le lien.
+
+Elle propose les paquets déposés pour les [mises à jour](#mises-à-jour) ; tant qu'il n'y en a pas, elle le dit. Le mot de passe protège la page, pas les paquets : ce sont les mêmes pour tout le monde, et les applications les téléchargent sans mot de passe pour se mettre à jour.
 
 ### Certificat
 
@@ -229,7 +248,7 @@ Pendant la session, le panneau **Discussion et fichiers** (tiroir à droite chez
 
 ### Mises à jour
 
-À partir de la 0.11.0, l'application cherche une nouvelle version sur votre serveur relais, à la connexion puis toutes les six heures. Un bandeau l'annonce ; **Mettre à jour** la télécharge, l'installe et rouvre SynKeus, sans rien désinstaller :
+À partir de la 1.0.0, l'application cherche une nouvelle version sur votre serveur relais, à la connexion puis toutes les six heures. Un bandeau l'annonce ; **Mettre à jour** la télécharge, l'installe et rouvre SynKeus, sans rien désinstaller :
 
 | Installation | Confirmation demandée |
 |---|---|

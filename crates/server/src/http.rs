@@ -6,6 +6,8 @@
 //!   tient lieu de mot de passe du serveur) ;
 //! * tout autre WebSocket : protocole Synkeus des clients ([`crate::conn`]) ;
 //! * `/maj/…` : mises à jour des applications ([`crate::maj`]) ;
+//! * `/telecharger` : page de téléchargement des applications, dont la liste
+//!   demande un mot de passe de client (ou une connexion admin) ;
 //! * sinon : pages du tableau de bord (intégrées au binaire), API de
 //!   connexion et gestion des mots de passe des clients (admin exigé).
 //!
@@ -31,7 +33,7 @@ use crate::access::ClientPasswords;
 use crate::config::Config;
 use crate::hub::Hub;
 
-const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+pub const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 4 * 1024;
 /// Durée d'une connexion au tableau de bord.
@@ -84,6 +86,16 @@ const FILES: &[(&str, &str, &[u8])] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../../client/ui/clavier.js"),
     ),
+    (
+        "/telecharger",
+        "text/html; charset=utf-8",
+        include_bytes!("../web/telecharger.html"),
+    ),
+    (
+        "/telecharger.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/telecharger.js"),
+    ),
     // Construits par crates/web/construire.sh.
     (
         "/wasm/synkeus_web.js",
@@ -126,9 +138,9 @@ impl Admin {
     }
 }
 
-struct Request {
-    method: String,
-    path: String,
+pub struct Request {
+    pub method: String,
+    pub path: String,
     headers: Vec<(String, String)>,
 }
 
@@ -140,7 +152,7 @@ impl Request {
             .map(|(_, v)| v.as_str())
     }
 
-    fn is_websocket(&self) -> bool {
+    pub fn is_websocket(&self) -> bool {
         self.header("upgrade")
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
     }
@@ -148,12 +160,22 @@ impl Request {
     /// Requête venue d'une page de ce serveur (ou d'un programme, sans
     /// `Origin`) : protège les WebSocket authentifiés par cookie des pages
     /// d'autres sites, même voisins (sous-domaines).
-    fn same_origin(&self) -> bool {
+    pub fn same_origin(&self) -> bool {
         let Some(origin) = self.header("origin") else {
             return true;
         };
         let host = origin.split_once("://").map_or(origin, |(_, h)| h);
         self.header("host").is_some_and(|h| h.eq_ignore_ascii_case(host))
+    }
+
+    /// Transmise par un proxy inverse HTTPS.
+    pub fn proxied(&self) -> bool {
+        match self.header("x-forwarded-proto") {
+            Some(proto) => proto.eq_ignore_ascii_case("https"),
+            None => ["x-forwarded-for", "x-real-ip", "forwarded", "via"]
+                .iter()
+                .any(|h| self.header(h).is_some()),
+        }
     }
 
     fn cookie(&self, name: &str) -> Option<&str> {
@@ -165,7 +187,7 @@ impl Request {
 }
 
 /// Lit l'en-tête de la requête (et ce qui a pu le suivre).
-async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<(Request, Vec<u8>)> {
+pub async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<(Request, Vec<u8>)> {
     let mut buf = Vec::with_capacity(1024);
     let end = loop {
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -191,6 +213,33 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Option<(Request, Vec
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .collect();
     Some((Request { method, path, headers }, buf))
+}
+
+/// Renvoie vers la même page en HTTPS.
+pub fn to_https(req: &Request) -> Vec<u8> {
+    let valid = |h: &&str| h.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b));
+    match req.header("host").filter(valid) {
+        Some(host) if req.path.starts_with('/') => {
+            let to = format!("https://{host}{}", req.path);
+            response(307, "text/plain; charset=utf-8", b"", &[("Location", &to)])
+        }
+        _ => response(400, "text/plain; charset=utf-8", "HTTPS requis".as_bytes(), &[]),
+    }
+}
+
+/// Connexion HTTP simple reçue sur le port HTTPS.
+pub async fn redirect<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) {
+    if let Ok(Some((req, _))) = timeout(HEAD_TIMEOUT, read_head(&mut stream)).await {
+        let _ = stream.write_all(&to_https(&req)).await;
+        let _ = stream.shutdown().await;
+    }
+}
+
+/// Position du corps de la requête dans les octets déjà lus.
+pub fn body_start(buf: &[u8]) -> usize {
+    buf.windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(buf.len(), |p| p + 4)
 }
 
 /// Ce que partagent toutes les connexions.
@@ -231,25 +280,18 @@ where
         let _ = stream.inner.shutdown().await;
         return;
     }
-    let body_start = stream.pos_after_head();
-    let response = route(&mut stream, &req, body_start, &addr, &shared).await;
+    let response = route(&mut stream, &req, &addr, &shared).await;
     let _ = stream.inner.write_all(&response).await;
     let _ = stream.inner.shutdown().await;
 }
 
-async fn route<S: AsyncRead + Unpin>(
-    stream: &mut Replay<S>,
-    req: &Request,
-    body_start: usize,
-    addr: &str,
-    shared: &Shared,
-) -> Vec<u8> {
+async fn route<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request, addr: &str, shared: &Shared) -> Vec<u8> {
     let Shared {
         hub,
         cfg,
         admin,
         passwords,
-        ..
+        updates,
     } = shared;
     let authed = admin.valid(req.cookie(COOKIE));
     match (req.method.as_str(), req.path.as_str()) {
@@ -275,6 +317,12 @@ async fn route<S: AsyncRead + Unpin>(
                 });
                 return json(200, &body.to_string(), &[]);
             }
+            if path == "/api/telechargements" {
+                if !authed && !passwords.is_open() {
+                    return json(401, r#"{"erreur":"mot de passe requis"}"#, &[]);
+                }
+                return json(200, &downloads(updates).to_string(), &[]);
+            }
             match FILES.iter().find(|(p, _, _)| *p == path) {
                 Some((_, mime, data)) => response(200, mime, data, &[]),
                 None => response(404, "text/plain; charset=utf-8", "Page introuvable".as_bytes(), &[]),
@@ -284,7 +332,7 @@ async fn route<S: AsyncRead + Unpin>(
             let Some(expected) = &cfg.admin_password else {
                 return json(403, r#"{"erreur":"tableau de bord désactivé"}"#, &[]);
             };
-            let Some(body) = read_body(stream, req, body_start).await else {
+            let Some(body) = body(stream, req).await else {
                 return json(400, r#"{"erreur":"requête invalide"}"#, &[]);
             };
             let given = serde_json::from_slice::<serde_json::Value>(&body)
@@ -320,12 +368,31 @@ async fn route<S: AsyncRead + Unpin>(
             );
             json(200, "{}", &[("Set-Cookie", &cookie)])
         }
+        ("POST", "/api/telechargements") => {
+            let Some(body) = body(stream, req).await else {
+                return json(400, r#"{"erreur":"requête invalide"}"#, &[]);
+            };
+            let body = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
+            let given = body
+                .get("mot_de_passe")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let passwords = passwords.clone();
+            if crate::secret::run(move || passwords.check(&given)).await.is_none() {
+                tracing::warn!("{addr} : mot de passe de la page de téléchargement incorrect");
+                // Ralentit les essais en série.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                return json(401, r#"{"erreur":"mot de passe incorrect"}"#, &[]);
+            }
+            json(200, &downloads(updates).to_string(), &[])
+        }
         ("POST", "/api/acces" | "/api/acces/supprimer") => {
             // Le cookie est en SameSite=Strict ; l'origine est vérifiée en plus.
             if !authed || !req.same_origin() {
                 return json(401, r#"{"erreur":"connexion requise"}"#, &[]);
             }
-            let Some(body) = read_body(stream, req, body_start).await else {
+            let Some(body) = body(stream, req).await else {
                 return json(400, r#"{"erreur":"requête invalide"}"#, &[]);
             };
             let body = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
@@ -365,15 +432,26 @@ async fn route<S: AsyncRead + Unpin>(
     }
 }
 
-async fn read_body<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request, body_start: usize) -> Option<Vec<u8>> {
+async fn body<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request) -> Option<Vec<u8>> {
+    let start = body_start(&stream.prefix);
+    read_body(&mut stream.inner, &stream.prefix[start..], req, MAX_BODY).await
+}
+
+/// Lit le corps de la requête, dont `first` est déjà reçu.
+pub async fn read_body<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    first: &[u8],
+    req: &Request,
+    max: usize,
+) -> Option<Vec<u8>> {
     let len: usize = req.header("content-length")?.parse().ok()?;
-    if len > MAX_BODY {
+    if len > max {
         return None;
     }
-    let mut body = stream.prefix.get(body_start..).unwrap_or_default().to_vec();
+    let mut body = first.to_vec();
     while body.len() < len {
         let mut chunk = [0u8; 1024];
-        let n = timeout(HEAD_TIMEOUT, stream.inner.read(&mut chunk)).await.ok()?.ok()?;
+        let n = timeout(HEAD_TIMEOUT, stream.read(&mut chunk)).await.ok()?.ok()?;
         if n == 0 {
             return None;
         }
@@ -381,6 +459,22 @@ async fn read_body<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request, 
     }
     body.truncate(len);
     Some(body)
+}
+
+/// Applications déposées, pour la page de téléchargement. Le mot de passe ne
+/// protège que cette liste : les paquets, publics, se téléchargent aussi sans
+/// lui à l'adresse exacte que donne le catalogue des mises à jour.
+fn downloads(updates: &crate::maj::Updates) -> serde_json::Value {
+    let Some(catalog) = updates.catalog() else {
+        return serde_json::json!({ "version": null, "fichiers": [] });
+    };
+    let files: Vec<_> = catalog
+        .files
+        .iter()
+        .filter(|(_, p)| updates.dir().join(&p.name).is_file())
+        .map(|(key, p)| serde_json::json!({ "cle": key, "nom": p.name, "taille": p.size }))
+        .collect();
+    serde_json::json!({ "version": catalog.version, "fichiers": files })
 }
 
 /// Mots de passe des clients, pour le tableau de bord.
@@ -432,13 +526,15 @@ where
     let _ = sink.close().await;
 }
 
-fn json(status: u16, body: &str, extra: &[(&str, &str)]) -> Vec<u8> {
+pub fn json(status: u16, body: &str, extra: &[(&str, &str)]) -> Vec<u8> {
     response(status, "application/json", body.as_bytes(), extra)
 }
 
-fn response(status: u16, mime: &str, body: &[u8], extra: &[(&str, &str)]) -> Vec<u8> {
+pub fn response(status: u16, mime: &str, body: &[u8], extra: &[(&str, &str)]) -> Vec<u8> {
     let reason = match status {
         200 => "OK",
+        307 => "Temporary Redirect",
+        503 => "Service Unavailable",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -466,16 +562,6 @@ struct Replay<S> {
     prefix: Vec<u8>,
     pos: usize,
     inner: S,
-}
-
-impl<S> Replay<S> {
-    /// Position du corps de la requête dans les octets déjà lus.
-    fn pos_after_head(&self) -> usize {
-        self.prefix
-            .windows(4)
-            .position(|w| w == b"\r\n\r\n")
-            .map_or(self.prefix.len(), |p| p + 4)
-    }
 }
 
 impl<S: AsyncRead + Unpin> AsyncRead for Replay<S> {
@@ -522,8 +608,7 @@ mod tests {
             pos: 0,
             inner: &b""[..],
         };
-        let start = replay.pos_after_head();
-        assert_eq!(read_body(&mut replay, &req, start).await.unwrap(), b"{}");
+        assert_eq!(body(&mut replay, &req).await.unwrap(), b"{}");
         let mut all = Vec::new();
         replay.read_to_end(&mut all).await.unwrap();
         assert_eq!(all, raw);

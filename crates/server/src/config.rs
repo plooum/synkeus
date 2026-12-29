@@ -51,6 +51,54 @@ pub struct Args {
     /// configuration, puis s'arrête.
     #[arg(long, conflicts_with = "hash_password")]
     pub hash_config: bool,
+    /// Sans fichier de configuration (--config), propose de l'écrire depuis un
+    /// navigateur, avec le code affiché dans les messages du serveur.
+    #[arg(long, env = "SYNKEUS_SETUP", requires = "config")]
+    pub setup: bool,
+    /// Met la configuration de côté : la première configuration sera proposée
+    /// de nouveau au prochain démarrage. Les numéros attribués sont conservés.
+    #[arg(long, requires = "config")]
+    pub reset_setup: bool,
+}
+
+/// Ce qu'il faut à la première configuration ([`crate::setup`]).
+pub struct Setup {
+    pub path: PathBuf,
+    pub data_dir: PathBuf,
+    pub listen: SocketAddr,
+}
+
+impl Args {
+    /// Première configuration à faire : fichier absent, et mot de passe
+    /// d'administration pas déjà donné par une variable.
+    pub fn setup_target(&self) -> Option<Setup> {
+        let path = self.config.clone().filter(|p| self.setup && !p.exists())?;
+        self.admin_password.is_none().then(|| Setup {
+            path,
+            data_dir: self.data_dir.clone().unwrap_or_else(default_data_dir),
+            listen: self.listen.unwrap_or_else(default_listen),
+        })
+    }
+}
+
+fn default_listen() -> SocketAddr {
+    SocketAddr::from(([0, 0, 0, 0], synkeus_proto::DEFAULT_PORT))
+}
+
+fn default_data_dir() -> PathBuf {
+    PathBuf::from("data")
+}
+
+/// `--reset-setup`.
+pub fn reset_setup(args: &Args) -> Result<()> {
+    let path = config_path(args).context("aucun fichier de configuration : indiquez-le avec --config")?;
+    let old = path.with_extension("toml.precedent");
+    std::fs::rename(&path, &old).with_context(|| format!("pas de configuration dans {}", path.display()))?;
+    println!(
+        "Configuration mise de côté dans {}. Redémarrez le serveur pour la refaire.",
+        old.display()
+    );
+    Ok(())
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -123,10 +171,7 @@ impl Config {
             }
         }
 
-        let listen = args
-            .listen
-            .or(file.listen)
-            .unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], synkeus_proto::DEFAULT_PORT)));
+        let listen = args.listen.or(file.listen).unwrap_or_else(default_listen);
         let id_length = args.id_length.or(file.id_length).unwrap_or(9);
         if !(3..=12).contains(&id_length) {
             bail!("id_length doit être compris entre 3 et 12 (reçu : {id_length})");
@@ -137,7 +182,7 @@ impl Config {
         check_distinct(&password, &admin_password)?;
         let password = password.as_deref().map(Secret::from_config).transpose()?;
         let admin_password = admin_password.as_deref().map(Secret::from_config).transpose()?;
-        let data_dir = args.data_dir.or(file.data_dir).unwrap_or_else(|| PathBuf::from("data"));
+        let data_dir = args.data_dir.or(file.data_dir).unwrap_or_else(default_data_dir);
 
         let tls_enabled = !args.no_tls && file.tls.enabled.unwrap_or(true);
         let tls = if !tls_enabled {
@@ -167,6 +212,8 @@ fn config_path(args: &Args) -> Option<PathBuf> {
     let default = Path::new("synkeus-server.toml");
     args.config
         .clone()
+        // Tout est donné par des variables : le fichier est facultatif.
+        .filter(|p| !args.setup || p.exists())
         .or_else(|| default.exists().then(|| default.to_path_buf()))
 }
 

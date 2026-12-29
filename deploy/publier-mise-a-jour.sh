@@ -13,8 +13,9 @@
 # Sauvegardez ce dossier : sans ces clés, plus aucune mise à jour n'est
 # possible, il faudrait réinstaller SynKeus partout.
 #
-# Variables : SYNKEUS_CLES (ce dossier), DONNEES (celui du serveur,
-# /var/lib/synkeus), APKSIGNER (apksigner.jar du SDK d'Android).
+# Variables : SYNKEUS_CLES (ce dossier), DONNEES (celui du serveur :
+# /var/lib/synkeus, ou avec Docker
+# /var/lib/docker/volumes/synkeus-data/_data), APKSIGNER (apksigner.jar du SDK d'Android).
 set -eu
 
 [ $# -ge 2 ] || { sed -n '2,5p' "$0" >&2; exit 2; }

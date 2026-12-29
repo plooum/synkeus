@@ -1,20 +1,21 @@
-# Serveur Synkeus avec Docker Compose : docker compose up -d
+# Serveur SynKeus avec Docker Compose.
+#
+# Installer :       docker compose up -d
+#                   puis ouvrir https://<adresse de ce serveur>:8443/ : la page
+#                   guide la première configuration.
+# Mettre à jour :   docker compose pull && docker compose up -d
+# Messages :        docker logs synkeus
 services:
   synkeus:
-    build: ..
+    image: plooum/synkeus-server
+    container_name: synkeus
     restart: unless-stopped
     ports:
       - "8443:8443"
     volumes:
       - synkeus-data:/data
-    environment:
-      # Longueur des numéros attribués (3 à 12 chiffres).
-      SYNKEUS_ID_LENGTH: "9"
-      # Mot de passe exigé des clients (laisser vide pour aucun).
-      # Donnez son empreinte plutôt que le mot de passe, en doublant chaque « $ » :
-      #   docker compose run --rm -T synkeus --hash-password
-      SYNKEUS_SERVER_PASSWORD: ""
-      # Noms inscrits dans le certificat auto-signé : voir synkeus-server.example.toml.
 
 volumes:
   synkeus-data:
+    # Le même qu'avec « docker run » : on passe de l'un à l'autre sans rien perdre.
+    name: synkeus-data

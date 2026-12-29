@@ -6,57 +6,53 @@ Trois étapes : [installer le serveur](#1-installer-le-serveur), [installer un c
 
 ## 1. Installer le serveur
 
-Le serveur met les ordinateurs en relation. Il en faut un seul, sur une machine Linux avec systemd (x86_64 ou ARM64) que tous les autres peuvent joindre : serveur loué, ou machine chez vous.
+Le serveur met les ordinateurs en relation. Il en faut un seul, sur une machine que tous les autres peuvent joindre : serveur loué, ou machine chez vous. Il faut [Docker](https://docs.docker.com/engine/install/) sur cette machine, et son **port 8443 (TCP)** ouvert, chez l'hébergeur ou sur votre box.
 
-### Avant de commencer
-
-- **Port 8443 (TCP)** ouvert vers cette machine, chez l'hébergeur ou sur votre box.
-- **Avec un nom de domaine** (recommandé) : faites-le pointer vers cette machine, et ouvrez aussi le **port 80** pour obtenir un certificat Let's Encrypt.
-- **Sans nom de domaine** : l'adresse IP suffit. Chaque client devra approuver une fois le certificat du serveur.
-
-### Lancer le script
-
-Sur le serveur :
+### Lancer le serveur
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/plooum/synkeus/main/deploy/installer-serveur.sh
-sudo sh installer-serveur.sh
+docker run -d --name synkeus --restart unless-stopped -p 8443:8443 -v synkeus-data:/data plooum/synkeus-server
 ```
 
-Il pose ces questions ; Entrée accepte la valeur proposée entre crochets :
+Puis affichez le code de première configuration :
+
+```bash
+docker logs synkeus
+```
+
+### Le configurer
+
+Ouvrez `https://<adresse du serveur>:8443/` dans un navigateur. Un avertissement sur le certificat s'affiche : c'est normal la première fois. Saisissez le code, puis répondez :
 
 | Question | Que répondre |
 |---|---|
-| Adresse du serveur | Le nom de domaine (`synkeus.exemple.org`), sinon l'adresse IP |
-| Port d'écoute | `8443`, sauf besoin particulier |
-| Certificat | `1` (Let's Encrypt) avec un nom de domaine, `2` (auto-signé) avec une adresse IP |
+| Adresse | Le nom de domaine ou l'adresse IP de cette machine, avec le port : `synkeus.exemple.org:8443` |
+| Certificat | « Automatique », sauf si vous avez un proxy HTTPS ou votre propre certificat |
 | Mot de passe d'administration | Pour vous seul : il ouvre le tableau de bord. Vide : généré |
-| Mot de passe du serveur | À donner aux personnes qui utiliseront SynKeus. Vide : généré |
+| Mot de passe des applications | À donner aux personnes qui utiliseront SynKeus. Vide : généré |
 
-À la fin, **notez ce qui s'affiche** : l'adresse à saisir dans les clients, les mots de passe générés et, pour un certificat auto-signé, son empreinte. Le serveur ne garde pas les mots de passe et ne pourra pas les réafficher.
+À la fin, **notez ce qui s'affiche** : l'adresse à saisir dans les applications, les mots de passe générés et l'empreinte du certificat. Le serveur ne garde pas les mots de passe et ne pourra pas les réafficher.
 
-### Vérifier et administrer
+### Administrer
 
-Ouvrez `https://<adresse du serveur>:8443/` et connectez-vous avec le mot de passe d'administration. Ce tableau de bord montre les appareils en ligne et les sessions, et permet de créer un mot de passe par personne ou par groupe, supprimable à tout moment.
-
-Avec un certificat auto-signé, le navigateur affiche un avertissement : c'est normal.
+La même adresse ouvre ensuite le tableau de bord, avec le mot de passe d'administration. Il montre les appareils en ligne et les sessions, et permet de créer un mot de passe par personne ou par groupe, supprimable à tout moment.
 
 ### Ensuite
 
 | Pour | Faire |
 |---|---|
-| Mettre à jour le serveur | Relancer le script et répondre « n » à « Refaire sa configuration ? » |
-| Changer d'adresse, de certificat ou de mots de passe | Relancer le script et répondre « o » |
-| Voir les messages du serveur | `sudo journalctl -u synkeus-server` |
-| Redémarrer le serveur | `sudo systemctl restart synkeus-server` |
+| Mettre à jour le serveur | `docker pull plooum/synkeus-server`, `docker rm -f synkeus`, puis la commande `docker run` ci-dessus : les données sont dans le volume `synkeus-data` |
+| Refaire la configuration | `docker exec synkeus /synkeus-server --reset-setup`, puis `docker restart synkeus` |
+| Voir les messages du serveur | `docker logs synkeus` |
+| Redémarrer le serveur | `docker restart synkeus` |
 
-La configuration est dans `/etc/synkeus/synkeus-server.toml` ([toutes les options](../deploy/synkeus-server.example.toml)). Pour Docker ou une installation à la main, voir le [README](../README.md#héberger-le-serveur).
+Avec Docker Compose et le fichier [`docker-compose.yml`](../deploy/docker-compose.yml), la mise à jour tient en une ligne : `docker compose pull && docker compose up -d`. Pour un service sans Docker (un script s'en charge, certificat Let's Encrypt compris) ou une installation à la main, voir le [README](../README.md#héberger-le-serveur).
 
 ## 2. Installer un client (Linux)
 
 L'application est la même pour aider et pour être aidé : installez-la sur chaque ordinateur.
 
-Téléchargez le fichier qui convient sur la [page des versions](https://github.com/plooum/synkeus/releases/latest), puis, dans le dossier du téléchargement :
+Téléchargez le fichier qui convient sur la [page des versions](https://github.com/plooum/synkeus/releases/latest), ou sur votre serveur s'il les propose (`https://<votre serveur>:8443/telecharger`), puis, dans le dossier du téléchargement :
 
 **Debian, Ubuntu, Linux Mint** (`.deb`, `amd64` pour la plupart des PC) :
 
