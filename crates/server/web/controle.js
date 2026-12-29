@@ -607,11 +607,9 @@ canvas.addEventListener('wheel', (e) => {
 
 const keyboard = new RemoteKeyboard((msg) => input(msg));
 function onKey(e, down) {
-  if (!inSession || e.isComposing) return;
-  e.preventDefault();
-  e.stopPropagation();
-  keyboard.event(e, down);
+  if (inSession) keyboard.handle(e, down);
 }
+keyboard.attach($('stage'));
 document.addEventListener('keydown', (e) => onKey(e, true), true);
 document.addEventListener('keyup', (e) => onKey(e, false), true);
 

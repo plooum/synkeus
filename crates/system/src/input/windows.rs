@@ -22,6 +22,9 @@ type Result<T = ()> = std::result::Result<T, String>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
     Vk(VIRTUAL_KEY),
+    /// Lettre ou chiffre, et l'état de Maj qui donne ce caractère : celui du
+    /// contrôleur ne convient pas toujours (Verr. Maj d'un seul côté).
+    Typed(VIRTUAL_KEY, bool),
     /// Caractère écrit sans passer par une touche.
     Char(char),
 }
@@ -124,9 +127,14 @@ impl Injector {
         if (shortcut || c.is_ascii_alphanumeric())
             && let Some((vk, shift_state)) = scan(c)
         {
-            let shift = u8::from(m.shift > 0);
-            if shortcut || (shift_state == shift && !(c.is_ascii_alphabetic() && caps_lock())) {
+            if shortcut {
                 return Some(Held::Vk(vk));
+            }
+            // Verr. Maj inverse les lettres. Son effet sur les chiffres dépend
+            // de la disposition : ils sont alors écrits directement.
+            let (letter, caps) = (c.is_ascii_alphabetic(), caps_lock());
+            if shift_state <= 1 && (letter || !caps) {
+                return Some(Held::Typed(vk, (shift_state == 1) != (letter && caps)));
             }
         }
         Some(Held::Char(c))
@@ -138,6 +146,16 @@ impl Injector {
             && let Some(n) = self.modifiers.count(vk)
         {
             *n += 1;
+        }
+        // Maj changée juste le temps de la frappe.
+        let held_shift = self.modifiers.shift > 0;
+        if let Held::Typed(vk, shift) = held
+            && shift != held_shift
+        {
+            let mut inputs = vk_inputs(VK_SHIFT, shift);
+            inputs.extend(vk_inputs(vk, true));
+            inputs.extend(vk_inputs(VK_SHIFT, held_shift));
+            return send(&inputs);
         }
         key(held, true)
     }
@@ -195,16 +213,19 @@ fn keyboard(vk: VIRTUAL_KEY, scan: u16, flags: u32) -> INPUT {
     }
 }
 
-fn key(held: Held, down: bool) -> Result {
+fn vk_inputs(vk: VIRTUAL_KEY, down: bool) -> Vec<INPUT> {
     let up = if down { 0 } else { KEYEVENTF_KEYUP };
+    // SAFETY : fonctions sans pointeur.
+    let scan = unsafe { MapVirtualKeyExW(vk.into(), MAPVK_VK_TO_VSC, layout()) } as u16;
+    let extended = if is_extended(vk) { KEYEVENTF_EXTENDEDKEY } else { 0 };
+    vec![keyboard(vk, scan, up | extended)]
+}
+
+fn key(held: Held, down: bool) -> Result {
     match held {
-        Held::Vk(vk) => {
-            // SAFETY : fonctions sans pointeur.
-            let scan = unsafe { MapVirtualKeyExW(vk.into(), MAPVK_VK_TO_VSC, layout()) } as u16;
-            let extended = if is_extended(vk) { KEYEVENTF_EXTENDEDKEY } else { 0 };
-            send(&[keyboard(vk, scan, up | extended)])
-        }
+        Held::Vk(vk) | Held::Typed(vk, _) => send(&vk_inputs(vk, down)),
         Held::Char(c) => {
+            let up = if down { 0 } else { KEYEVENTF_KEYUP };
             let mut buf = [0u16; 2];
             let inputs: Vec<INPUT> = c
                 .encode_utf16(&mut buf)
@@ -329,6 +350,9 @@ mod tests {
         assert_eq!(i.resolve("F"), i.resolve("F"));
         assert_eq!(i.resolve("é"), Some(Held::Char('é')));
         assert_eq!(i.resolve("@"), Some(Held::Char('@')));
+        // Majuscule sans Maj (Verr. Maj du contrôleur) : la vraie touche.
+        assert_eq!(i.resolve("A"), Some(Held::Typed(u16::from(b'A'), !caps_lock())));
+        assert_eq!(i.resolve("a"), Some(Held::Typed(u16::from(b'A'), caps_lock())));
         assert_eq!(i.resolve("AltGraph"), None);
         assert_eq!(i.resolve("Dead"), None);
         assert!(!i.control_alt());

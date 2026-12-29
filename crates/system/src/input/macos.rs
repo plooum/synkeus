@@ -252,7 +252,7 @@ impl Injector {
             Held::Key(code, flags) => (code, self.flags() | flags),
             // Le caractère est déjà le bon : sans modificateur, sauf Maj
             // pour une lettre.
-            Held::Char(code, c) if c.is_ascii_alphabetic() => (code, self.flags()),
+            Held::Char(code, c) if c.is_ascii_alphabetic() => (code, letter_flags(self.flags(), c)),
             Held::Char(code, _) => (code, NON_COALESCED),
         };
         let event = CGEvent::new_keyboard_event(self.source.as_deref(), code, down);
@@ -267,6 +267,12 @@ impl Injector {
         }
         self.post(event, flags)
     }
+}
+
+/// Maj selon la lettre : une majuscule peut venir de Verr. Maj, enclenchée
+/// chez le contrôleur seulement.
+fn letter_flags(flags: u64, c: char) -> u64 {
+    flags & !SHIFT | if c.is_ascii_uppercase() { SHIFT } else { 0 }
 }
 
 /// Codes des touches nommées (`HIToolbox/Events.h`), et leurs drapeaux.
@@ -420,6 +426,8 @@ mod tests {
         assert_eq!(i.resolve("c"), Some(Held::Key(8, 0)));
         assert_eq!(i.resolve("C"), Some(Held::Key(8, 0)));
         assert_eq!(i.flags(), NON_COALESCED | COMMAND);
+        assert_eq!(letter_flags(NON_COALESCED, 'A'), NON_COALESCED | SHIFT);
+        assert_eq!(letter_flags(NON_COALESCED | SHIFT, 'a'), NON_COALESCED);
         assert!(i.resolve("Shift").unwrap().is_modifier());
         i.modifiers = [0, 1, 1, 0];
         assert!(i.control_alt());

@@ -70,6 +70,28 @@ test('Option sur un Mac : caractère, ou Alt', () => {
   assert.equal(play(true, 'windows', option(...press('{', 'Digit5'), ...press('Tab', 'Tab'))), '+{ -{ +Alt +Tab -Tab -Alt');
 });
 
+test('Linux : Maj+Alt et Maj+Tab', () => {
+  const shift = (key, code) => [
+    ['+', 'Shift', 'ShiftLeft', { shiftKey: true }],
+    ['+', key, code, { shiftKey: true }], ['-', key, code, { shiftKey: true }],
+    ['-', 'Shift', 'ShiftLeft', { shiftKey: false }],
+  ];
+  assert.equal(play(false, 'linux', shift('Meta', 'AltLeft')), '+Shift +Alt -Alt -Shift');
+  assert.equal(play(false, 'linux', shift('Meta', 'MetaLeft')), '+Shift +Meta -Meta -Shift');
+  assert.equal(play(false, 'linux', shift('Unidentified', 'Tab')), '+Shift +Tab -Tab -Shift');
+});
+
+test('Accents composés, et Maj dont le relâchement manque', () => {
+  const sent = [];
+  const kb = new RemoteKeyboard((m) => sent.push((m.down ? '+' : '-') + m.key), false);
+  kb.event({ key: 'Shift', code: 'ShiftLeft', shiftKey: true }, true);
+  assert.ok(kb.composes({ key: 'Dead' }) && kb.composes({ key: 'Process', keyCode: 229 }));
+  assert.ok(!kb.composes({ key: 'e', keyCode: 69, isComposing: false }));
+  kb.syncShift({ key: 'Process', shiftKey: false });
+  kb.text('ë');
+  assert.equal(sent.join(' '), '+Shift -Shift +ë -ë');
+});
+
 test('Ctrl+Alt+Suppr', () => {
   const sent = [];
   const kb = new RemoteKeyboard((m) => sent.push((m.down ? '+' : '-') + m.key), false);
