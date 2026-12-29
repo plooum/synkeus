@@ -8,6 +8,7 @@
 //!   active (écran de connexion compris), un agent sans fenêtre qui n'accepte
 //!   que l'accès sans surveillance.
 //!
+//! * [`update`] : remplacement de l'application par une nouvelle version.
 //! * [`input`] : souris et clavier simulés (Windows, macOS, Android).
 //! * [`marker`] : flèches des contrôleurs sur l'écran de l'hôte.
 //! * [`cursor`] : position et forme du curseur, montrées au contrôleur.
@@ -26,6 +27,7 @@ pub mod input;
 pub mod machine;
 pub mod marker;
 pub mod session;
+pub mod update;
 
 #[cfg(target_os = "macos")]
 pub mod macos;

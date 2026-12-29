@@ -20,6 +20,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
 import java.io.File
 import java.nio.ByteBuffer
 
@@ -153,6 +154,18 @@ object Bridge {
   }
 
   @JvmStatic fun openDownloads() = open(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+
+  // ---------------------------------------------------------------- mise à jour
+
+  /** L'installateur d'Android demande confirmation, puis propose de rouvrir SynKeus. */
+  @JvmStatic fun installPackage(path: String) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.maj", File(path))
+    open(
+      Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, "application/vnd.android.package-archive")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+    )
+  }
 
   // ---------------------------------------------------------------- notifications
 

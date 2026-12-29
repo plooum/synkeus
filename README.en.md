@@ -82,6 +82,7 @@ The repository is a Cargo workspace:
 | [`crates/core`](crates/core) | Client core: connection, end-to-end encryption, capture and video, mouse/keyboard injection, files, clipboard |
 | [`crates/e2e`](crates/e2e), [`crates/web`](crates/web) | End-to-end encryption, and its WebAssembly build for the web client |
 | [`crates/system`](crates/system) | System integration: automatic start, system service and supervisor |
+| [`crates/update`](crates/update) | Signed update catalog, and publishing tool |
 | [`crates/client`](crates/client) | `synkeus` desktop application (Tauri) |
 | [`crates/mobile`](crates/mobile) | Android application (Tauri): same interface, with the Kotlin code in [`gen/android`](crates/mobile/gen/android) |
 | [`docs`](docs) | Getting-started guide, in French and English |

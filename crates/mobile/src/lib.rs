@@ -16,7 +16,7 @@ use synkeus_core::{Core, Event};
 use synkeus_proto::Role;
 use synkeus_system::android;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use commands::{AppState, CmdResult, err};
 
@@ -51,6 +51,20 @@ fn ask_permission(which: &str) -> CmdResult {
         "screen" => android::share_screen(true),
         _ => android::open_control_settings(),
     }
+}
+
+/// Télécharge la nouvelle version, puis la confie à l'installateur d'Android,
+/// qui demande confirmation et ferme l'application.
+#[tauri::command]
+async fn install_update(app: AppHandle, state: State<'_, AppState>) -> CmdResult {
+    let dir = app.path().app_cache_dir().map_err(err)?.join("telechargement");
+    commands::download_update(&app, &state, &dir).await?;
+    let result = synkeus_system::update::install(&|to| {
+        let current = synkeus_core::update::CURRENT;
+        Ok(synkeus_update::take(&dir, to, "apk", current)?.1)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    result.map_err(|e| format!("Mise à jour : {e:#}."))
 }
 
 fn on_core_event(app: &AppHandle, event: &Event) {
@@ -101,6 +115,8 @@ fn run() {
             reveal_file,
             pick_files,
             ask_permission,
+            commands::check_update,
+            install_update,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

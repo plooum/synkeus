@@ -36,6 +36,9 @@ pub struct Config {
     /// cachée par le service système, montrée par l'application.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide_cursors: Option<bool>,
+    /// Service système : installer les mises à jour sans demander.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_update: bool,
     /// Clé secrète de cet appareil : le serveur lui associe toujours le même numéro.
     pub device_key: String,
     /// Certificats approuvés manuellement : « hôte:port » → empreinte SHA-256.
@@ -115,6 +118,7 @@ impl Default for Config {
             unattended: false,
             unattended_password_hash: String::new(),
             hide_cursors: None,
+            auto_update: false,
             device_key: String::new(),
             trusted_certificates: BTreeMap::new(),
             video: VideoSettings::default(),

@@ -19,6 +19,7 @@ pub mod files;
 mod host;
 mod inject;
 pub mod net;
+pub mod update;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -450,6 +451,11 @@ impl Core {
 
     pub fn config(&self) -> Config {
         lock(&self.shared.config).clone()
+    }
+
+    /// Attend la fin d'un travail, pour un programme sans fenêtre.
+    pub fn block_on<T>(&self, work: impl Future<Output = T>) -> T {
+        self._runtime.block_on(work)
     }
 
     /// Modifie et enregistre la configuration.

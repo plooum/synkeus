@@ -6,9 +6,13 @@
 //! * `--install-system-service <fichier>` / `--uninstall-system-service` :
 //!   installation, relancée avec les droits d'administration par l'interface ;
 //! * `--system-service-cursors <hide|show>` : réglage du service installé
-//!   (mêmes droits).
+//!   (mêmes droits) ; `--system-service-updates <on|off>` : de même ;
+//! * `--install-update <dossier>` : installe la mise à jour téléchargée, après
+//!   vérification (voir [`crate::update`]) ;
+//! * `--run-update`, `--finish-update` : étapes suivantes, sous Windows.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
@@ -17,9 +21,12 @@ use synkeus_core::config::{self, Config};
 use synkeus_core::{Core, Event};
 use synkeus_system::machine::{self, AgentStatus};
 
+use crate::update;
+
 pub const INSTALL_ARG: &str = "--install-system-service";
 pub const UNINSTALL_ARG: &str = "--uninstall-system-service";
 pub const CURSORS_ARG: &str = "--system-service-cursors";
+pub const UPDATES_ARG: &str = "--system-service-updates";
 
 /// Mode demandé sur la ligne de commande, s'il ne s'agit pas de l'interface.
 pub enum Mode {
@@ -29,6 +36,14 @@ pub enum Mode {
     Uninstall,
     /// Cacher les flèches des contrôleurs sur l'écran.
     HideCursors(bool),
+    /// Le service installe lui-même les mises à jour.
+    AutoUpdate(bool),
+    InstallUpdate(PathBuf),
+    #[cfg(windows)]
+    RunUpdate(PathBuf),
+    /// Arguments de l'application à rouvrir.
+    #[cfg(windows)]
+    FinishUpdate(Vec<String>),
 }
 
 pub fn mode(args: &[String]) -> Option<Mode> {
@@ -39,7 +54,19 @@ pub fn mode(args: &[String]) -> Option<Mode> {
             .map(PathBuf::from)
     };
     let config_dir = || value(machine::CONFIG_DIR_ARG).unwrap_or_else(machine::config_dir);
-    if args.iter().any(|a| a == machine::SERVICE_ARG) {
+    #[cfg(windows)]
+    {
+        use synkeus_system::update::{FINISH_ARG, RUN_ARG};
+        if let Some(package) = value(RUN_ARG) {
+            return Some(Mode::RunUpdate(package));
+        }
+        if let Some(i) = args.iter().position(|a| a == FINISH_ARG) {
+            return Some(Mode::FinishUpdate(args[i + 1..].to_vec()));
+        }
+    }
+    if let Some(dir) = value(update::INSTALL_ARG) {
+        Some(Mode::InstallUpdate(dir))
+    } else if args.iter().any(|a| a == machine::SERVICE_ARG) {
         Some(Mode::Service(config_dir()))
     } else if args.iter().any(|a| a == machine::AGENT_ARG) {
         Some(Mode::Agent(config_dir()))
@@ -47,6 +74,8 @@ pub fn mode(args: &[String]) -> Option<Mode> {
         Some(Mode::Install(file))
     } else if args.iter().any(|a| a == UNINSTALL_ARG) {
         Some(Mode::Uninstall)
+    } else if let Some(choice) = value(UPDATES_ARG) {
+        Some(Mode::AutoUpdate(choice.as_os_str() == "on"))
     } else {
         value(CURSORS_ARG).map(|choice| Mode::HideCursors(choice.as_os_str() != "show"))
     }
@@ -61,7 +90,13 @@ pub fn run(mode: Mode) -> i32 {
         Mode::Agent(dir) => run_agent(&dir),
         Mode::Install(file) => install(&file),
         Mode::Uninstall => uninstall(),
-        Mode::HideCursors(hide) => set_hide_cursors(hide),
+        Mode::HideCursors(hide) => change_service(|cfg| cfg.hide_cursors = Some(hide)),
+        Mode::AutoUpdate(enabled) => change_service(|cfg| cfg.auto_update = enabled),
+        Mode::InstallUpdate(dir) => update::install_verified(&dir),
+        #[cfg(windows)]
+        Mode::RunUpdate(package) => synkeus_system::update::run(&package),
+        #[cfg(windows)]
+        Mode::FinishUpdate(args) => synkeus_system::update::finish(&args),
     };
     match result {
         Ok(()) => 0,
@@ -75,9 +110,10 @@ pub fn run(mode: Mode) -> i32 {
 
 /// Réglages transmis par l'interface à l'installation privilégiée.
 /// `hide_cursors` : choix fait pour le service, distinct de celui de
-/// l'application.
-pub fn setup_for_machine(user: &Config, hide_cursors: bool) -> Config {
+/// l'application ; `auto_update` ne concerne que lui.
+pub fn setup_for_machine(user: &Config, hide_cursors: bool, auto_update: bool) -> Config {
     Config {
+        auto_update,
         hide_cursors: Some(hide_cursors),
         server_address: user.server_address.clone(),
         server_key: user.server_key.clone(),
@@ -120,14 +156,14 @@ fn install(setup_file: &Path) -> Result<()> {
     machine::install(&exe)
 }
 
-/// Réglage des flèches du service installé (droits d'administration) : le
-/// reste de sa configuration ne change pas. Le service redémarre pour en
-/// tenir compte.
-fn set_hide_cursors(hide: bool) -> Result<()> {
+/// Change un réglage du service installé (droits d'administration) : le reste
+/// de sa configuration ne change pas. Le service redémarre pour en tenir
+/// compte.
+fn change_service(change: impl FnOnce(&mut Config)) -> Result<()> {
     anyhow::ensure!(machine::status().installed, "le service système n'est pas installé");
     let dir = machine::prepare_config_dir()?;
     let mut cfg = config::load(&dir)?;
-    cfg.hide_cursors = Some(hide);
+    change(&mut cfg);
     config::save(&dir, &cfg)?;
     machine::install(&synkeus_system::current_exe()?)
 }
@@ -155,11 +191,14 @@ fn executable_date() -> Option<std::time::SystemTime> {
 /// Agent sans fenêtre : hôte en accès sans surveillance uniquement.
 fn run_agent(dir: &Path) -> Result<()> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let core = Core::start(dir.to_path_buf(), move |e| drop(tx.send(e)), |_| {})?;
+    let core = Arc::new(Core::start(dir.to_path_buf(), move |e| drop(tx.send(e)), |_| {})?);
     core.set_system_service();
+    let auto_update = core.config().auto_update;
+    let mut automatic = (auto_update && !cfg!(target_os = "macos")).then(|| update::Automatic::new(dir));
     let mut status = AgentStatus {
         status: "connecting".into(),
         hide_cursors: Some(core.hides_cursors()),
+        auto_update: Some(auto_update),
         permissions: synkeus_system::permissions(false),
         ..Default::default()
     };
@@ -194,6 +233,9 @@ fn run_agent(dir: &Path) -> Result<()> {
                 if cfg!(target_os = "macos") && status.session.is_none() && executable_date() != version {
                     tracing::info!("nouvelle version installée : l'agent redémarre");
                     return Ok(());
+                }
+                if let Some(automatic) = &mut automatic {
+                    automatic.tick(&core, status.session.is_some());
                 }
                 let now = synkeus_system::permissions(false);
                 if active && now != permissions {

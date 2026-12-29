@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use synkeus_core::{AddressBook, BookEdit, Core, Snapshot};
 use synkeus_proto::PeerMsg;
-use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter, State};
 
 pub struct AppState {
     pub core: Core,
@@ -35,6 +35,8 @@ pub struct UiConfig {
 #[derive(Serialize)]
 pub struct UiState {
     version: &'static str,
+    /// L'application sait se mettre à jour (`false` : compilée à la main).
+    updates: bool,
     config: UiConfig,
     snapshot: Snapshot,
     address_book: AddressBook,
@@ -52,6 +54,7 @@ pub fn get_state(state: State<'_, AppState>) -> UiState {
     let hide_cursors = c.hides_cursors(false);
     UiState {
         version: env!("CARGO_PKG_VERSION"),
+        updates: synkeus_system::update::format().is_some(),
         config: UiConfig {
             server_address: c.server_address,
             auto_connect: c.auto_connect,
@@ -215,4 +218,49 @@ pub fn get_permissions() -> Option<synkeus_system::Permissions> {
 #[tauri::command]
 pub fn subscribe_frames(state: State<'_, AppState>, channel: Channel<InvokeResponseBody>) {
     *state.frames.lock().unwrap_or_else(|e| e.into_inner()) = Some(channel);
+}
+
+// ---------------------------------------------------------------- mises à jour
+
+/// Nouvelle version proposée par le serveur.
+#[derive(Serialize)]
+pub struct UpdateInfo {
+    version: String,
+    notes: String,
+    size: u64,
+}
+
+async fn find_update(state: &AppState) -> CmdResult<Option<synkeus_core::update::Update>> {
+    let Some(format) = synkeus_system::update::format() else {
+        return Ok(None);
+    };
+    synkeus_core::update::find(&state.core.config(), format, synkeus_core::update::CURRENT)
+        .await
+        .map_err(|e| format!("Recherche de mise à jour : {e:#}."))
+}
+
+#[tauri::command]
+pub async fn check_update(state: State<'_, AppState>) -> CmdResult<Option<UpdateInfo>> {
+    Ok(find_update(&state).await?.map(|u| UpdateInfo {
+        version: u.catalog.version,
+        notes: u.catalog.notes,
+        size: u.package.size,
+    }))
+}
+
+/// Télécharge la nouvelle version dans `dir` ; l'interface suit la progression.
+pub async fn download_update(app: &AppHandle, state: &AppState, dir: &std::path::Path) -> CmdResult {
+    if state.core.snapshot().session.is_some() {
+        return Err("Terminez d'abord la session en cours.".into());
+    }
+    let update = find_update(state).await?.ok_or("SynKeus est déjà à jour.")?;
+    let progress = |percent: u8| drop(app.emit("synkeus-update", serde_json::json!({ "percent": percent })));
+    synkeus_core::update::download(&state.core.config(), &update, dir, progress)
+        .await
+        .map_err(|e| format!("Téléchargement de la mise à jour : {e:#}."))?;
+    // Une session a pu commencer entre-temps.
+    if state.core.snapshot().session.is_some() {
+        return Err("Une session vient de commencer : relancez la mise à jour ensuite.".into());
+    }
+    Ok(())
 }

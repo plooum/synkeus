@@ -15,6 +15,15 @@
     <button id="host-end" class="btn btn-danger btn-small">Mettre fin</button>
   </div>
 
+  <!-- Nouvelle version proposée par le serveur -->
+  <div id="update-banner" class="update-banner" role="status" hidden>
+    <span id="update-text"></span>
+    <progress id="update-progress" max="100" value="0" aria-label="Téléchargement" hidden></progress>
+    <button id="update-now" class="btn btn-primary btn-small" type="button">Mettre à jour</button>
+    <button id="update-later" class="btn btn-ghost btn-small" type="button">Plus tard</button>
+    <p id="update-notes" hidden></p>
+  </div>
+
   <header class="topbar">
     <div class="brand">
       <img src="logo.png" alt="" width="32" height="32">
@@ -192,8 +201,20 @@
             <strong>Service système</strong> <button class="info" type="button" data-tip="Droits d'administrateur. Accès sans surveillance permanent, même avant l'ouverture d'une session. Le service a son propre numéro et n'accepte que le mot de passe d'accès sans surveillance de cet appareil." aria-label="Droits d'administrateur. Accès sans surveillance permanent, même avant l'ouverture d'une session. Le service a son propre numéro et n'accepte que le mot de passe d'accès sans surveillance de cet appareil.">i</button>
             <p id="system-service-info" class="service-info" hidden></p>
             <label class="check"><input id="service-hide-cursors" type="checkbox" checked> Cacher les curseurs colorés <button class="info" type="button" data-tip="Les flèches colorées et les noms des contrôleurs n'apparaissent pas sur cet écran. Changer ce réglage une fois le service installé demande les droits d'administrateur et le redémarre." aria-label="Les flèches colorées et les noms des contrôleurs n'apparaissent pas sur cet écran. Changer ce réglage une fois le service installé demande les droits d'administrateur et le redémarre.">i</button></label>
+            <label id="service-updates-row" class="check"><input id="service-updates" type="checkbox"> Installer les mises à jour sans demander <button class="info" type="button" data-tip="Le service télécharge et installe lui-même les nouvelles versions proposées par votre serveur, quand aucune session n'est en cours. Changer ce réglage une fois le service installé demande les droits d'administrateur et le redémarre." aria-label="Le service télécharge et installe lui-même les nouvelles versions proposées par votre serveur, quand aucune session n'est en cours. Changer ce réglage une fois le service installé demande les droits d'administrateur et le redémarre.">i</button></label>
           </div>
           <button id="system-service" class="btn btn-secondary" type="button">Installer</button>
+        </div>
+      </section>
+
+      <section id="updates" class="card card-service" hidden>
+        <h2>Mises à jour</h2>
+        <div class="service-row">
+          <div>
+            <strong id="update-state"></strong>
+            <p class="service-info">Proposées par votre serveur. Vos réglages et votre numéro sont conservés.</p>
+          </div>
+          <button id="update-check" class="btn btn-secondary" type="button">Rechercher</button>
         </div>
       </section>
 

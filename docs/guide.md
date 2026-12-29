@@ -77,7 +77,7 @@ chmod +x Synkeus_*_amd64.AppImage
 ./Synkeus_*_amd64.AppImage
 ```
 
-Sur une machine ARM64, prenez les fichiers `arm64` ou `aarch64`. Lancez ensuite **Synkeus** depuis le menu des applications. Pour mettre à jour, installez de la même façon le fichier de la nouvelle version : les réglages sont conservés.
+Sur une machine ARM64, prenez les fichiers `arm64` ou `aarch64`. Lancez ensuite **Synkeus** depuis le menu des applications. Les versions suivantes s'installent depuis l'application : voir [Mises à jour](../README.md#mises-à-jour).
 
 > **X11 ou Wayland ?** Un ordinateur Linux se laisse contrôler sans restriction dans une session X11 (« Xorg », à choisir sur l'écran de connexion quand elle est proposée). Sous Wayland, le bureau demande une autorisation. Pour contrôler un *autre* ordinateur, les deux conviennent.
 

@@ -7,8 +7,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
-use std::sync::mpsc;
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -20,11 +19,12 @@ use windows_service::service::{
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GENERIC_ALL, HANDLE};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_CANCELLED, GENERIC_ALL, HANDLE};
 use windows_sys::Win32::Security::{
     DuplicateTokenEx, SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
     TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary, TokenSessionId,
 };
+use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW, SYNCHRONIZE};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW,
@@ -33,8 +33,8 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
 use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, HDESK, OpenInputDesktop, SetThreadDesktop};
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken,
-    PROCESS_INFORMATION, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+    CREATE_NO_WINDOW, CreateMutexW, CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenMutexW,
+    OpenProcessToken, PROCESS_INFORMATION, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
@@ -274,6 +274,70 @@ pub fn follow_input_desktop() {
         if !previous.is_null() {
             CloseDesktop(previous);
         }
+    }
+}
+
+// ------------------------------------------------------------------ mise à jour
+
+/// L'application vient-elle du paquet .msi (voir `windows/service.wxs`) ?
+pub fn installed_by_msi() -> bool {
+    let (key, name) = (wide(r"Software\SynKeus"), wide("Msi"));
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY : tampon de quatre octets, comme annoncé.
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut value).cast(),
+            &mut size,
+        ) == 0
+    }
+}
+
+/// Fait supprimer un fichier, ou un dossier alors vide, au prochain
+/// démarrage de Windows (droits d'administration).
+pub fn delete_at_reboot(path: &Path) {
+    let path = wide(path);
+    // SAFETY : chaîne terminée par un zéro ; destination nulle : suppression.
+    unsafe { MoveFileExW(path.as_ptr(), std::ptr::null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
+}
+
+const SESSION_MUTEX: &str = r"Global\SynkeusSession";
+static HELD: Mutex<Option<usize>> = Mutex::new(None);
+
+/// Tant qu'il existe, le service n'installe rien.
+pub fn hold_updates(session: bool) {
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    let name = wide(SESSION_MUTEX);
+    // SAFETY : chaîne terminée par un zéro ; descripteur fermé une seule fois.
+    unsafe {
+        match (session, held.take()) {
+            (true, None) => {
+                let mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+                *held = (!mutex.is_null()).then_some(mutex as usize);
+            }
+            (true, open) => *held = open,
+            (false, Some(mutex)) => drop(CloseHandle(mutex as HANDLE)),
+            (false, None) => {}
+        }
+    }
+}
+
+pub fn updates_held() -> bool {
+    let name = wide(SESSION_MUTEX);
+    // SAFETY : chaîne terminée par un zéro ; descripteur refermé aussitôt.
+    unsafe {
+        let mutex = OpenMutexW(SYNCHRONIZE, 0, name.as_ptr());
+        if mutex.is_null() {
+            // Il existe, mais appartient à quelqu'un d'autre.
+            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
+        }
+        CloseHandle(mutex);
+        true
     }
 }
 

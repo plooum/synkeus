@@ -226,3 +226,13 @@ pub fn publish_file(path: &str) -> Result {
 pub fn open_downloads() -> Result {
     run("openDownloads", "()V", &[])
 }
+
+/// Dossier des mises à jour, que l'installateur d'Android peut lire.
+pub fn update_dir() -> Option<PathBuf> {
+    BRIDGE.get().map(|b| b.downloads.with_file_name("maj"))
+}
+
+/// Fait installer un paquet par Android, qui demande confirmation.
+pub fn install_package(path: &str) -> Result {
+    run_text("installPackage", path)
+}

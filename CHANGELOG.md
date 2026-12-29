@@ -1,6 +1,8 @@
 # Journal des versions
 
-## Non publié
+## 0.11.0 — à paraître
+
+Pour profiter des mises à jour, installez cette version à la main une dernière fois, et mettez aussi le serveur à jour.
 
 **Android** (10 ou plus, APK à installer soi-même)
 
@@ -10,6 +12,8 @@
 
 **Tous les systèmes**
 
+- **Mises à jour depuis l'application** : quand votre serveur relais propose une nouvelle version, un bandeau l'annonce ; un clic la télécharge, l'installe et rouvre SynKeus. Réglages, numéro et service système sont conservés. Chaque version est signée, et l'application refuse un paquet altéré ou plus ancien, même venu de votre serveur.
+- **Ordinateurs sans surveillance** (Windows, Linux) : en option, le service système installe lui-même les mises à jour quand aucune session n'est en cours.
 - **Curseurs colorés facultatifs** en accès sans surveillance : la flèche et le nom d'un contrôleur entré avec le mot de passe d'accès peuvent rester cachés sur l'ordinateur contrôlé. Le service système les cache par défaut (y compris après une mise à jour), l'application les montre. À régler dans l'onglet Réglages, séparément pour l'application et pour le service.
 - **Majuscules et Verr. Maj sur un ordinateur Linux contrôlé** (X11) : majuscules, chiffres et signes passent par leur vraie touche. Des programmes les ignoraient, comme la fenêtre d'une machine virtuelle. Le caractère est aussi le bon quand Verr. Maj n'est enclenchée que d'un côté.
 

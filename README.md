@@ -91,6 +91,7 @@ Le dépôt est un espace de travail Cargo :
 | [`crates/server`](crates/server) | Serveur relais `synkeus-server` |
 | [`crates/core`](crates/core) | Cœur du client : connexion, chiffrement de bout en bout, capture et vidéo, injection souris/clavier, fichiers, presse-papier |
 | [`crates/system`](crates/system) | Intégration au système : démarrage automatique, service système et superviseur (sans dépendance C, vérifiable pour toutes les plateformes) |
+| [`crates/update`](crates/update) | Catalogue signé des mises à jour, et outil de publication |
 | [`crates/client`](crates/client) | Application de bureau `synkeus` (Tauri), interface dans [`ui/`](crates/client/ui) |
 | [`crates/mobile`](crates/mobile) | Application Android (Tauri) : même interface, et le code Kotlin dans [`gen/android`](crates/mobile/gen/android) |
 | [`docs`](docs) | Guide de démarrage, en français et en anglais |
@@ -225,6 +226,22 @@ Pendant la session, le panneau **Discussion et fichiers** (tiroir à droite chez
 **Plusieurs contrôleurs** : jusqu'à huit personnes peuvent prendre la main sur le même appareil, chacune après sa propre demande (acceptée, ou mot de passe d'accès sans surveillance). Chacune reçoit une couleur : sa flèche, à son nom, s'affiche sur l'ordinateur contrôlé et chez les autres contrôleurs. (Sur l'ordinateur contrôlé, elle peut rester cachée en accès sans surveillance : c'est le réglage par défaut du service système.) Souris et clavier sont partagés (comme à plusieurs devant un même écran). Le chat et le presse-papier vont à tous ; un fichier envoyé par l'hôte va à tous, celui d'un contrôleur à l'hôte seul. L'hôte voit la liste des contrôleurs, chacun avec son code de sécurité, et peut en déconnecter un seul (×). Il faut une 0.6 sur l'ordinateur contrôlé et sur le serveur ; un contrôleur plus ancien peut rejoindre, mais ne voit pas les curseurs des autres.
 
 `synkeus --hidden` démarre directement dans la zone de notification.
+
+### Mises à jour
+
+À partir de la 0.11.0, l'application cherche une nouvelle version sur votre serveur relais, à la connexion puis toutes les six heures. Un bandeau l'annonce ; **Mettre à jour** la télécharge, l'installe et rouvre SynKeus, sans rien désinstaller :
+
+| Installation | Confirmation demandée |
+|---|---|
+| Windows (`.msi` ou `.exe`) | Autorisation d'administrateur (UAC) |
+| Linux, `.deb` ou `.rpm` | Mot de passe d'administrateur (`pkexec`) |
+| Linux, AppImage | Aucune : le fichier est remplacé sur place |
+| macOS | Aucune le plus souvent, mais les autorisations *Enregistrement de l'écran* et *Accessibilité* sont à redonner, faute de signature Apple |
+| Android | Celle d'Android |
+
+Le service système peut aussi installer seul les nouvelles versions, quand aucune session n'est en cours : *Installer les mises à jour sans demander*, dans l'onglet **Réglages** (Windows et Linux, désactivé au départ).
+
+**Proposer une version** : elle est distribuée par votre serveur, depuis `mises-a-jour/` dans son dossier de données. Le catalogue `version.json` est signé avec une clé qui reste sur l'ordinateur du mainteneur ; les applications n'acceptent que cette signature, et seulement une version plus récente que la leur. Avec les paquets d'une version officielle, copiez donc aussi son `version.json`. Si vous compilez SynKeus vous-même, créez votre clé (`cargo run -p synkeus-update -- cle <fichier>`), inscrivez la clé publique affichée dans [`crates/update/cle-publique.txt`](crates/update/cle-publique.txt) avant de compiler, puis publiez avec [`deploy/publier-mise-a-jour.sh`](deploy/publier-mise-a-jour.sh).
 
 ### Code de sécurité
 

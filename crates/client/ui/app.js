@@ -26,6 +26,7 @@ const state = {
 // Sur un téléphone, ni zone de notification, ni service, ni glisser-déposer ;
 // ses autorisations sont celles d'Android.
 const ANDROID = /android/i.test(navigator.userAgent);
+const MAC = /macintosh/i.test(navigator.userAgent);
 if (ANDROID) {
   for (const id of ['hide-cursors-row', 'services', 'tray-prefs', 'drop-text', 'viewer-fullscreen']) $(id).hidden = true;
   const texts = {
@@ -543,6 +544,7 @@ function onEvent(e) {
       break;
     case 'registered':
       state.myId = e.id;
+      maybeCheckUpdate();
       break;
     case 'certificate_untrusted':
       showCertificate(e);
@@ -1427,6 +1429,8 @@ function renderService(s) {
   // Pendant un changement, la case garde le choix en cours.
   const hide = $('service-hide-cursors');
   if (!hide.disabled) hide.checked = agent.hide_cursors ?? true;
+  const auto = $('service-updates');
+  if (!auto.disabled) auto.checked = agent.auto_update ?? false;
   if (agent.id && agent.status === 'connected') {
     const id = document.createElement('strong');
     id.className = 'big-id';
@@ -1495,27 +1499,123 @@ $('session-service').addEventListener('click', (e) => {
 $('system-service').addEventListener('click', (e) => {
   const installed = serviceState?.system?.installed;
   serviceAction(e.currentTarget, installed ? 'uninstall_system_service' : 'install_system_service',
-    installed ? undefined : { hideCursors: $('service-hide-cursors').checked },
+    installed ? undefined : { hideCursors: $('service-hide-cursors').checked, autoUpdate: $('service-updates').checked },
     installed ? 'Service système désinstallé. Son numéro est conservé pour une réinstallation.' : 'Service système installé.');
 });
 // Service déjà installé : le réglage s'y applique aussitôt. Sinon, il est
 // transmis à l'installation.
-$('service-hide-cursors').addEventListener('change', async (e) => {
-  if (!serviceState?.system?.installed) return;
-  const box = e.currentTarget;
-  const hide = box.checked;
-  box.disabled = true;
+function serviceSetting(id, cmd, arg, done) {
+  $(id).addEventListener('change', async (e) => {
+    if (!serviceState?.system?.installed) return;
+    const box = e.currentTarget;
+    const on = box.checked;
+    box.disabled = true;
+    try {
+      await call(cmd, { [arg]: on });
+      toast(on ? done[0] : done[1]);
+    } catch {
+      // Erreur déjà affichée.
+      box.checked = !on;
+    } finally {
+      // L'état publié par le service ne suit qu'après son redémarrage.
+      setTimeout(() => { box.disabled = false; refreshService(); }, 3000);
+    }
+  });
+}
+serviceSetting('service-hide-cursors', 'set_system_service_cursors', 'hide',
+  ['Curseurs colorés cachés par le service système.', 'Curseurs colorés montrés par le service système.']);
+serviceSetting('service-updates', 'set_system_service_updates', 'enabled',
+  ['Le service système installera les mises à jour sans demander.', 'Le service système ne se mettra plus à jour seul.']);
+
+// ---------------------------------------------------------------- mises à jour
+
+const UPDATE_EVERY = 6 * 3600 * 1000;
+const update = { supported: false, checked: 0, busy: false, dismissed: null };
+
+function showUpdate(text, { button = null, later = false, percent = null, notes = '' } = {}) {
+  $('update-banner').hidden = false;
+  $('update-text').textContent = text;
+  $('update-now').hidden = !button;
+  $('update-now').textContent = button || '';
+  $('update-later').hidden = !later;
+  $('update-progress').hidden = percent === null;
+  $('update-progress').value = percent ?? 0;
+  $('update-notes').hidden = !notes;
+  $('update-notes').textContent = notes;
+}
+
+// `asked` : demandé par la personne, qui attend une réponse dans tous les cas.
+async function checkUpdate(asked = false) {
+  if (!update.supported || update.busy) return;
+  update.checked = Date.now();
   try {
-    await call('set_system_service_cursors', { hide });
-    toast(hide ? 'Curseurs colorés cachés par le service système.' : 'Curseurs colorés montrés par le service système.');
+    const found = await invoke('check_update');
+    if (update.busy) return;
+    if (found && (asked || found.version !== update.dismissed)) {
+      update.version = found.version;
+      const size = Math.max(1, Math.round(found.size / 1e6));
+      showUpdate(`SynKeus ${found.version} est disponible (${size} Mo).`,
+        { button: 'Mettre à jour', later: true, notes: found.notes });
+    } else if (!found) {
+      $('update-banner').hidden = true;
+      if (asked) toast('SynKeus est à jour.');
+    }
+  } catch (e) {
+    if (asked) toast(String(e), 'error');
+    else console.warn('mise à jour', e);
+  }
+}
+
+// À chaque connexion au serveur, au plus toutes les six heures.
+function maybeCheckUpdate() {
+  if (state.status === 'connected' && Date.now() - update.checked > UPDATE_EVERY) checkUpdate();
+}
+setInterval(maybeCheckUpdate, 60000);
+
+async function installUpdate() {
+  update.busy = true;
+  showUpdate('Téléchargement de la mise à jour…', { percent: 0 });
+  try {
+    await call('install_update');
+    // L'application se ferme d'elle-même, sauf sous Android, qui demande
+    // d'abord confirmation.
+    if (ANDROID) {
+      showUpdate('Confirmez la mise à jour dans la fenêtre d\'Android.', { button: 'Recommencer', later: true });
+    } else {
+      showUpdate('SynKeus va se rouvrir…');
+    }
   } catch {
     // Erreur déjà affichée.
-    box.checked = !hide;
+    showUpdate('La mise à jour n\'a pas été installée.', { button: 'Réessayer', later: true });
   } finally {
-    // L'état publié par le service ne suit qu'après son redémarrage.
-    setTimeout(() => { box.disabled = false; refreshService(); }, 3000);
+    update.busy = false;
   }
+}
+
+function onUpdateEvent(e) {
+  if (e.installed) {
+    // Signalé une seule fois, même remis à plus tard.
+    if (update.busy || update.restart) return;
+    update.restart = true;
+    showUpdate('Une nouvelle version de SynKeus vient d\'être installée.', { button: 'Redémarrer', later: true });
+  } else if (update.busy) {
+    if (e.percent < 100) showUpdate(`Téléchargement de la mise à jour : ${e.percent} %`, { percent: e.percent });
+    else showUpdate(ANDROID ? 'Vérification…' : 'Installation : votre autorisation peut être demandée.');
+  }
+}
+
+$('update-now').addEventListener('click', () => (update.restart ? call('restart') : installUpdate()));
+$('update-later').addEventListener('click', () => {
+  update.dismissed = update.version;
+  $('update-banner').hidden = true;
 });
+$('update-check').addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  await checkUpdate(true);
+  button.disabled = false;
+});
+
 // ---------------------------------------------------------------- autorisations (macOS)
 
 function renderPermissions(p) {
@@ -1581,12 +1681,17 @@ $('viewer-fullscreen').addEventListener('click', async () => {
 
 async function init() {
   await listen('synkeus', (e) => onEvent(e.payload));
+  await listen('synkeus-update', (e) => onUpdateEvent(e.payload));
   await invoke('subscribe_frames', { channel: frames });
   await probeDecoders();
   if (!ANDROID) refreshService();
   refreshPermissions();
   const s = await invoke('get_state');
   $('version').textContent = s.version;
+  $('update-state').textContent = `Version installée : ${s.version}`;
+  update.supported = s.updates;
+  $('updates').hidden = !s.updates;
+  $('service-updates-row').hidden = !s.updates || MAC;
   applyConfig(s.config);
   const snap = s.snapshot;
   state.status = snap.status;
@@ -1603,6 +1708,10 @@ async function init() {
     showIncoming(snap.incoming.request_id, snap.incoming.from_id, snap.incoming.sas, snap.incoming.from_name);
   }
   if (snap.certificate) showCertificate(snap.certificate);
+  maybeCheckUpdate();
+  if (!ANDROID && await invoke('update_failed')) {
+    toast('La mise à jour n\'a pas pu être installée : la version précédente reste en place.', 'error', 15000);
+  }
 }
 
 init().catch((e) => toast(`Erreur au démarrage : ${e}`, 'error', 15000));
