@@ -1,13 +1,15 @@
 # Compilation et tests sur un GitLab auto-hébergé, avec les mêmes contrôles et
 # les mêmes fichiers que GitHub Actions (.github/workflows).
 #
-# Trois runners, sur la même machine :
+# Quatre runners, sur la même machine :
 # * « linux » : exécuteur docker, dans l'image de .gitlab/linux.Dockerfile
 #   (à reconstruire sur la machine du runner quand ce fichier change) ;
 # * « macos » : machine virtuelle macOS Intel. Rust, Node et les outils en ligne
 #   de commande d'Apple y sont déjà installés. Les binaires pour puce Apple y
 #   sont compilés, pas exécutés ;
-# * « freebsd » : machine virtuelle FreeBSD, avec Rust et Node.
+# * « freebsd » : machine virtuelle FreeBSD, avec Rust et Node ;
+# * « windows » : machine virtuelle Windows 11, avec Rust, Node, les Build Tools
+#   de Visual Studio et Git, dont le bash exécute les tâches.
 #
 # Les machines virtuelles démarrent à leur première tâche (exécuteur « custom »
 # du runner) et s'arrêtent après un quart d'heure sans travail.
@@ -37,6 +39,9 @@ variables:
 
 .freebsd:
   tags: [freebsd]
+
+.windows:
+  tags: [windows]
 
 # À chaque étiquette vX.Y.Z, ou à la main sur une branche.
 .paquets:
@@ -73,6 +78,14 @@ verification macos:
   extends: .macos
   stage: verification
   timeout: 1h
+  script:
+    - cargo clippy --workspace --all-targets --locked -- -D warnings
+    - cargo test -p synkeus-system -p synkeus-proto --locked
+
+verification windows:
+  extends: .windows
+  stage: verification
+  timeout: 1h 30m
   script:
     - cargo clippy --workspace --all-targets --locked -- -D warnings
     - cargo test -p synkeus-system -p synkeus-proto --locked
@@ -185,3 +198,23 @@ paquets macos:
       cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$out/synkeus-server" "dist/$name"/
       tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
       (cd dist && shasum -a 256 * | tee "SHA256SUMS-$TARGET.txt")
+
+# Installateurs .msi et .exe du client, et serveur en .zip.
+paquets windows:
+  extends: [.windows, .paquets]
+  timeout: 1h 30m
+  variables:
+    TARGET: x86_64-pc-windows-msvc
+  script:
+    - (cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --target "$TARGET")
+    - cargo build --release --locked -p synkeus-server --target "$TARGET"
+    - |
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | tr -d '\r' | head -1)
+      out="target/$TARGET/release"
+      name="synkeus-server-$version-$TARGET"
+      rm -rf dist && mkdir -p "dist/$name"
+      cp "$out"/bundle/msi/*"$version"*.msi "$out"/bundle/nsis/*"$version"*-setup.exe dist/
+      cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$out/synkeus-server.exe" "dist/$name"/
+      # Le tar de Windows, contrairement à celui de Git, sait écrire un .zip.
+      (cd dist && /c/Windows/System32/tar.exe -a -cf "$name.zip" "$name" && rm -r "$name")
+      (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
