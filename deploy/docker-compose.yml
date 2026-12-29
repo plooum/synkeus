@@ -17,3 +17,5 @@ services:
 
 volumes:
   synkeus-data:
+    # Le même qu'avec « docker run » : on passe de l'un à l'autre sans rien perdre.
+    name: synkeus-data

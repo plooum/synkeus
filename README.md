@@ -248,7 +248,7 @@ Pendant la session, le panneau **Discussion et fichiers** (tiroir à droite chez
 
 ### Mises à jour
 
-À partir de la 0.11.0, l'application cherche une nouvelle version sur votre serveur relais, à la connexion puis toutes les six heures. Un bandeau l'annonce ; **Mettre à jour** la télécharge, l'installe et rouvre SynKeus, sans rien désinstaller :
+À partir de la 1.0.0, l'application cherche une nouvelle version sur votre serveur relais, à la connexion puis toutes les six heures. Un bandeau l'annonce ; **Mettre à jour** la télécharge, l'installe et rouvre SynKeus, sans rien désinstaller :
 
 | Installation | Confirmation demandée |
 |---|---|

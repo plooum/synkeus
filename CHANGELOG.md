@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 0.11.0 — à paraître
+## 1.0.0 — à paraître
 
 Pour profiter des mises à jour, installez cette version à la main une dernière fois, et mettez aussi le serveur à jour.
 
