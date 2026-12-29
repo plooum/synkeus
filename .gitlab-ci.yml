@@ -1,12 +1,16 @@
 # Compilation et tests sur un GitLab auto-hébergé, avec les mêmes contrôles et
 # les mêmes fichiers que GitHub Actions (.github/workflows).
 #
-# Deux runners :
+# Trois runners, sur la même machine :
 # * « linux » : exécuteur docker, dans l'image de .gitlab/linux.Dockerfile
 #   (à reconstruire sur la machine du runner quand ce fichier change) ;
-# * « macos » : machine macOS Intel, exécuteur shell. Rust, Node et les outils
-#   en ligne de commande d'Apple y sont déjà installés. Les binaires pour puce
-#   Apple y sont compilés, pas exécutés.
+# * « macos » : machine virtuelle macOS Intel. Rust, Node et les outils en ligne
+#   de commande d'Apple y sont déjà installés. Les binaires pour puce Apple y
+#   sont compilés, pas exécutés ;
+# * « freebsd » : machine virtuelle FreeBSD, avec Rust et Node.
+#
+# Les machines virtuelles démarrent à leur première tâche (exécuteur « custom »
+# du runner) et s'arrêtent après un quart d'heure sans travail.
 
 stages:
   - verification
@@ -27,6 +31,9 @@ variables:
 
 .macos:
   tags: [macos]
+
+.freebsd:
+  tags: [freebsd]
 
 # À chaque étiquette vX.Y.Z, ou à la main sur une branche.
 .paquets:
@@ -119,6 +126,22 @@ serveur linux statique:
       name="synkeus-server-$version-$TARGET"
       rm -rf dist && mkdir -p "dist/$name"
       cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$bin" "dist/$name"/
+      tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
+      (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
+
+# Le serveur seulement : l'application n'existe pas encore pour FreeBSD.
+serveur freebsd:
+  extends: [.freebsd, .paquets]
+  variables:
+    TARGET: x86_64-unknown-freebsd
+  script:
+    - cargo test -p synkeus-proto -p synkeus-server --locked
+    - cargo build --release --locked -p synkeus-server
+    - |
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      name="synkeus-server-$version-$TARGET"
+      rm -rf dist && mkdir -p "dist/$name"
+      cp LICENSE README.md deploy/synkeus-server.example.toml target/release/synkeus-server "dist/$name"/
       tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
       (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
 
