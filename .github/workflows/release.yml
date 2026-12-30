@@ -1,5 +1,7 @@
-# Publication d'une version : poussez une étiquette vX.Y.Z (identique à la
-# version de Cargo.toml, avec une entrée dans CHANGELOG.md). Le workflow crée
+# Publication d'une version, à lancer à la main (Actions → Release → Run
+# workflow) avec l'étiquette vX.Y.Z, identique à la version de Cargo.toml, qui a
+# une entrée dans CHANGELOG.md. Pousser l'étiquette ne lance rien : une version
+# déjà fabriquée ailleurs ne doit pas voir ses fichiers remplacés. Le workflow crée
 # un brouillon de release, y dépose les installateurs du client et le serveur
 # relais pour chaque système, ajoute les sommes SHA-256 puis publie.
 #
@@ -10,8 +12,6 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*']
   # Relance partielle, par exemple après l'échec d'un seul système ; ou
   # publication sans pousser d'étiquette (elle est alors créée sur la branche).
   workflow_dispatch:

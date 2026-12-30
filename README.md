@@ -45,7 +45,7 @@ L'essentiel est en place. Il reste à terminer :
 - [ ] **Windows** : vérifier la reprise de l'image après une demande d'autorisation (UAC) sans le service système, et plusieurs écrans avec un affichage agrandi
 - [ ] **Installateurs signés** pour Windows et macOS, sans avertissement à l'ouverture
 - [ ] **Interface en anglais** : application, tableau de bord et script d'installation
-- [ ] **Client Android** : l'essayer sur de vrais téléphones (il ne l'a été que dans l'émulateur, sous Android 15), et le signer avec une clé de publication
+- [ ] **Client Android** : l'essayer sur de vrais téléphones (il ne l'a été que dans l'émulateur, sous Android 15)
 - [ ] **Client iPhone et iPad, prise en main** : contrôler un ordinateur depuis l'appareil, avec gestes tactiles et clavier virtuel
 - [ ] **Client iPhone et iPad, hôte** : partager l'écran de l'appareil, en affichage seul
 
@@ -223,7 +223,7 @@ Pour Android : SDK (plateforme 36, NDK 28), Java 21 et `rustup target add aarch6
 cd crates/mobile && cargo tauri android build --apk --target aarch64
 ```
 
-Les installateurs doivent être construits sur le système visé. L'intégration continue s'en charge : [`ci.yml`](.github/workflows/ci.yml) lance Clippy et les tests sous Linux et Windows à chaque envoi, et [`ci-macos.yml`](.github/workflows/ci-macos.yml) fait de même sous macOS, à part et sans bloquer (les machines macOS de GitHub manquent souvent). Lancés à la main, ils essaient aussi l'application sur de vrais bureaux : souris, clavier, curseurs, installateurs et service système. [`release.yml`](.github/workflows/release.yml) publie une version quand une étiquette `vX.Y.Z` est poussée, dès qu'un des quatre groupes (clients Linux, client Windows, serveurs Linux, macOS) est construit ; les fichiers des autres s'y ajoutent ensuite. L'étiquette doit correspondre à la version de `Cargo.toml` et avoir son entrée dans [`CHANGELOG.md`](CHANGELOG.md).
+Les installateurs doivent être construits sur le système visé. L'intégration continue s'en charge : [`ci.yml`](.github/workflows/ci.yml) lance Clippy et les tests sous Linux et Windows à chaque envoi, et [`ci-macos.yml`](.github/workflows/ci-macos.yml) fait de même sous macOS, à part et sans bloquer (les machines macOS de GitHub manquent souvent). Lancés à la main, ils essaient aussi l'application sur de vrais bureaux : souris, clavier, curseurs, installateurs et service système. [`release.yml`](.github/workflows/release.yml) se lance à la main, y compris depuis une copie du projet, et publie une version avec l'étiquette `vX.Y.Z` donnée, dès qu'un des quatre groupes (clients Linux, client Windows, serveurs Linux, macOS) est construit ; les fichiers des autres s'y ajoutent ensuite. L'étiquette doit correspondre à la version de `Cargo.toml` et avoir son entrée dans [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Utiliser
 
