@@ -117,10 +117,15 @@ jobs:
       matrix: ${{ needs.draft.outputs.servers }}
 
   # Image Docker du serveur, faite des binaires statiques de la release, dans le
-  # registre du dépôt (ghcr.io) : elle marche aussi dans une copie du projet.
+  # registre du dépôt (ghcr.io) : elle marche aussi dans une copie du projet. Si
+  # la release a un catalogue signé, les applications entrent dans l'image. La
+  # cible « image » ne refait qu'elle.
   image:
     name: Image Docker du serveur
-    needs: servers
+    needs: [draft, servers]
+    if: >-
+      !cancelled()
+      && (needs.servers.result == 'success' || inputs.targets == 'image')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -132,6 +137,9 @@ jobs:
           gh release download "$TAG" --dir archives --pattern 'synkeus-server-*-unknown-linux-musl.tar.gz'
           # Les deux types de processeur, ou rien : « latest » doit convenir partout.
           [ "$(ls archives | wc -l)" = 2 ] || { echo "::error::il manque une archive du serveur"; exit 1; }
+          if gh release download "$TAG" --dir archives --pattern version.json; then
+            gh release download "$TAG" --dir archives --pattern 'Syn*eus[-_]*'
+          fi
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           PUBLIER=1 sh deploy/image.sh archives "${TAG#v}" "ghcr.io/${GITHUB_REPOSITORY,,}-server"
 

@@ -34,6 +34,11 @@ pub struct Args {
     /// Dossier des données (numéros attribués, certificat auto-signé).
     #[arg(long, env = "SYNKEUS_DATA_DIR")]
     pub data_dir: Option<PathBuf>,
+    /// Applications livrées avec le serveur, avec leur catalogue signé (déjà
+    /// réglé dans l'image Docker). Une version plus récente déposée dans
+    /// <données>/mises-a-jour passe devant.
+    #[arg(long, env = "SYNKEUS_PACKAGES_DIR")]
+    pub packages_dir: Option<PathBuf>,
     /// Certificat TLS (PEM). Sans certificat, un certificat auto-signé est généré.
     #[arg(long, env = "SYNKEUS_TLS_CERT", requires = "tls_key")]
     pub tls_cert: Option<PathBuf>,
@@ -130,6 +135,8 @@ pub struct Config {
     /// Mot de passe d'administration ; sans lui, le tableau de bord est désactivé.
     pub admin_password: Option<Secret>,
     pub data_dir: PathBuf,
+    /// Applications livrées avec le serveur (image Docker).
+    pub packages_dir: Option<PathBuf>,
     pub tls: TlsMode,
 }
 
@@ -203,6 +210,7 @@ impl Config {
             password,
             admin_password,
             data_dir,
+            packages_dir: args.packages_dir,
             tls,
         })
     }

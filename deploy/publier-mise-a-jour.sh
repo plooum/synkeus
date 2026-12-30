@@ -3,19 +3,13 @@
 #
 #   sh deploy/publier-mise-a-jour.sh <dossier des paquets> <serveur SSH> [<nouveautés.txt>]
 #
-# Le dossier contient les paquets de la version en cours (Cargo.toml), tels que
-# les fabrique l'intégration continue. À lancer sur l'ordinateur qui garde les
-# clés, jamais sur le serveur ni dans l'intégration continue :
-#   ~/.config/synkeus-publication/mises-a-jour.cle    signe le catalogue
-#     (créée une seule fois : cargo run -p synkeus-update -- cle <fichier>)
-#   ~/.config/synkeus-publication/android.properties  signe les APK
-#     (storeFile, storePassword, keyAlias)
-# Sauvegardez ce dossier : sans ces clés, plus aucune mise à jour n'est
-# possible, il faudrait réinstaller SynKeus partout.
+# À lancer sur l'ordinateur qui garde les clés, jamais sur le serveur : les
+# paquets sont signés par deploy/signer-paquets.sh. Inutile avec l'image Docker,
+# qui contient déjà les applications de sa version.
 #
-# Variables : SYNKEUS_CLES (ce dossier), DONNEES (celui du serveur :
+# Variables : celles de signer-paquets.sh, et DONNEES (dossier du serveur :
 # /var/lib/synkeus, ou avec Docker
-# /var/lib/docker/volumes/synkeus-data/_data), APKSIGNER (apksigner.jar du SDK d'Android).
+# /var/lib/docker/volumes/synkeus-data/_data).
 set -eu
 
 [ $# -ge 2 ] || { sed -n '2,5p' "$0" >&2; exit 2; }
@@ -25,12 +19,9 @@ notes=${3:-}
 [ -z "$notes" ] || notes=$(cd "$(dirname "$notes")" && pwd)/$(basename "$notes")
 cd "$(dirname "$0")/.."
 
-keys=${SYNKEUS_CLES:-$HOME/.config/synkeus-publication}
 data=${DONNEES:-/var/lib/synkeus}
-apksigner=${APKSIGNER:-$keys/apksigner.jar}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 step() { printf '\n==> %s\n' "$*"; }
-property() { sed -n "s/^$1=//p" "$keys/android.properties"; }
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -44,17 +35,7 @@ for f in "$packages"/*; do
   esac
 done
 
-for apk in "$tmp"/*.apk; do
-  [ -e "$apk" ] || continue
-  step "Signature de ${apk##*/}"
-  # Le mot de passe passe par l'environnement : la ligne de commande est visible de tous.
-  PASS=$(property storePassword) java -jar "$apksigner" sign --ks "$(property storeFile)" \
-    --ks-key-alias "$(property keyAlias)" --ks-pass env:PASS "$apk"
-  rm -f "$apk.idsig"
-done
-
-step "Catalogue signé"
-cargo run --quiet --locked -p synkeus-update -- signer "$keys/mises-a-jour.cle" "$version" "$tmp" ${notes:+"$notes"}
+sh deploy/signer-paquets.sh "$tmp" ${notes:+"$notes"}
 
 step "Envoi à $server"
 # Les paquets d'abord, le catalogue en dernier et d'un coup : à aucun moment il

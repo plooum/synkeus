@@ -3,7 +3,9 @@
 #
 # Quatre runners, sur la même machine :
 # * « linux » : exécuteur docker, dans l'image de .gitlab/linux.Dockerfile
-#   (à reconstruire sur la machine du runner quand ce fichier change) ;
+#   (à reconstruire sur la machine du runner quand ce fichier change). Pour
+#   ARM64 : linux-arm64.Dockerfile (compilation croisée) et, émulée par
+#   qemu-user-static, appimage-arm64.Dockerfile ;
 # * « macos » : machine virtuelle macOS Intel. Rust, Node et les outils en ligne
 #   de commande d'Apple y sont déjà installés. Les binaires pour puce Apple y
 #   sont compilés, pas exécutés ;
@@ -17,6 +19,7 @@
 stages:
   - verification
   - paquets
+  - signature
 
 default:
   before_script:
@@ -122,6 +125,48 @@ appimage linux:
       cp "target/$TARGET/release/bundle/appimage"/*"$version"*.AppImage dist/
       (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET-appimage.txt")
 
+# Linux ARM64, compilé sur x86_64.
+paquets linux arm64:
+  extends: [.linux, .paquets]
+  image: localhost/synkeus-linux-arm64:latest
+  variables:
+    TARGET: aarch64-unknown-linux-gnu
+  script:
+    - (cd crates/client && npx --yes @tauri-apps/cli@2 build --ci --target "$TARGET" --bundles deb,rpm)
+    - cargo build --release --locked -p synkeus-server --target "$TARGET"
+    - |
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      out="target/$TARGET/release"
+      name="synkeus-server-$version-$TARGET"
+      rm -rf dist arm64 && mkdir -p "dist/$name" arm64
+      cp "$out"/bundle/deb/*"$version"*.deb "$out"/bundle/rpm/*"$version"*.rpm dist/
+      cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$out/synkeus-server" "dist/$name"/
+      tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
+      (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
+      cp "$out/synkeus" arm64/   # pour l'AppImage
+  artifacts:
+    paths:
+      - dist/
+      - arm64/
+
+# L'AppImage s'assemble avec des programmes ARM64, émulés ; rien n'est compilé.
+appimage linux arm64:
+  extends: [.linux, .paquets]
+  image: localhost/synkeus-appimage-arm64:latest
+  needs: ["paquets linux arm64"]
+  variables:
+    TARGET: aarch64-unknown-linux-gnu
+  before_script:
+    - uname -m && node --version
+  script:
+    - |
+      out="target/$TARGET/release"
+      rm -rf "$out/bundle/appimage" dist && mkdir -p "$out" dist
+      install -m 755 arm64/synkeus "$out/synkeus"
+      (cd crates/client && npx --yes @tauri-apps/cli@2 bundle --ci --target "$TARGET" --bundles appimage)
+      cp "$out/bundle/appimage"/*.AppImage dist/
+      (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET-appimage.txt")
+
 # Binaire statique (musl), indépendant de la glibc : pour les distributions
 # anciennes. Compilé sous Alpine, où musl est la bibliothèque C native.
 serveur linux statique:
@@ -135,7 +180,7 @@ serveur linux statique:
   script:
     - cargo build --release --locked -p synkeus-server
     - |
-      bin="$CARGO_TARGET_DIR/release/synkeus-server"
+      bin="$CARGO_TARGET_DIR/${CARGO_BUILD_TARGET:-}/release/synkeus-server"
       file "$bin" | tee /tmp/info
       grep -qE 'static(ally|-pie) linked' /tmp/info || { echo "le binaire n'est pas statique"; exit 1; }
       version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -144,6 +189,18 @@ serveur linux statique:
       cp LICENSE README.md deploy/synkeus-server.example.toml deploy/synkeus-server.service "$bin" "dist/$name"/
       tar czf "dist/$name.tar.gz" -C dist "$name" && rm -r "dist/$name"
       (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
+
+# Le même pour ARM64, compilé sur x86_64 : l'image Docker réunit les deux.
+serveur linux statique arm64:
+  extends: serveur linux statique
+  image: docker.io/messense/rust-musl-cross:aarch64-musl
+  variables:
+    TARGET: aarch64-unknown-linux-musl
+    CARGO_TARGET_DIR: target/aarch64-unknown-linux-musl
+    # Le compilateur de l'image, et non celui de rust-toolchain.toml s'il y en a un.
+    CARGO_BUILD_TARGET: aarch64-unknown-linux-musl
+  before_script:
+    - command -v file || { apt-get update -q && apt-get install -y -q file; }
 
 # Le serveur seulement : l'application n'existe pas encore pour FreeBSD.
 serveur freebsd:
@@ -218,3 +275,55 @@ paquets windows:
       # Le tar de Windows, contrairement à celui de Git, sait écrire un .zip.
       (cd dist && /c/Windows/System32/tar.exe -a -cf "$name.zip" "$name" && rm -r "$name")
       (cd dist && sha256sum -- * | tee "SHA256SUMS-$TARGET.txt")
+
+# Signe les APK et le catalogue des mises à jour, sur une étiquette et après un
+# clic. Les clés sont des variables du projet, protégées et limitées à
+# l'environnement « publication » : aucune autre tâche ne les reçoit.
+#   CLE_MISES_A_JOUR, CLE_ANDROID   fichiers, en base64
+#   MOT_DE_PASSE_ANDROID, ALIAS_ANDROID
+# Seuls les fichiers nouveaux ou modifiés sont gardés, avec toutes les sommes.
+signature:
+  extends: .linux
+  stage: signature
+  image: localhost/synkeus-android:latest
+  timeout: 20m
+  environment:
+    name: publication
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d/
+      when: manual
+  needs:
+    - paquets linux
+    - appimage linux
+    - paquets linux arm64
+    - appimage linux arm64
+    - serveur linux statique
+    - serveur linux statique arm64
+    - serveur freebsd
+    - paquets android
+    - paquets macos
+    - paquets windows
+  script:
+    - |
+      set -eu
+      version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+      [ "$CI_COMMIT_TAG" = "v$version" ] || { echo "Étiquette $CI_COMMIT_TAG, version $version"; exit 1; }
+      cat dist/SHA256SUMS-*.txt > sommes.txt
+      (cd dist && sha256sum -c --quiet ../sommes.txt && rm SHA256SUMS-*.txt)
+      umask 077
+      cles=$(mktemp -d)
+      trap 'rm -rf "$cles"' EXIT
+      base64 -d "$CLE_MISES_A_JOUR" > "$cles/mises-a-jour.cle"
+      base64 -d "$CLE_ANDROID" > "$cles/android.jks"
+      printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\n' "$cles/android.jks" "$MOT_DE_PASSE_ANDROID" "$ALIAS_ANDROID" > "$cles/android.properties"
+      export SYNKEUS_CLES="$cles" APKSIGNER=$(ls /android/build-tools/*/lib/apksigner.jar | tail -1)
+      sh deploy/signer-paquets.sh dist deploy/nouveautes.txt
+      umask 022
+      rm -rf signes && mkdir signes
+      cp dist/*.apk dist/version.json signes/
+      (cd dist && sha256sum -- * | tee ../signes/SHA256SUMS.txt)
+  artifacts:
+    name: synkeus-$CI_COMMIT_REF_SLUG-signes
+    paths:
+      - signes/
+    expire_in: 30 days

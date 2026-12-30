@@ -1,8 +1,9 @@
 //! Mises à jour des applications : le serveur transmet tels quels les fichiers
 //! que le propriétaire dépose dans `<données>/mises-a-jour` (voir
-//! `deploy/publier-mise-a-jour.sh`). Il n'a pas à être cru : les applications
-//! vérifient la signature du catalogue. Comme les paquets sont publics, aucun
-//! mot de passe n'est demandé.
+//! `deploy/publier-mise-a-jour.sh`), ou ceux livrés avec le serveur dans
+//! l'image Docker. Il n'a pas à être cru : les applications vérifient la
+//! signature du catalogue. Comme les paquets sont publics, aucun mot de passe
+//! n'est demandé.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,32 +21,36 @@ const MAX_DOWNLOADS: usize = 32;
 const STALLED: Duration = Duration::from_secs(30);
 
 pub struct Updates {
-    dir: PathBuf,
+    /// Dossier où déposer des paquets, puis celui des paquets livrés avec le
+    /// serveur, s'il y en a.
+    dirs: Vec<PathBuf>,
     slots: Semaphore,
 }
 
 impl Updates {
-    pub fn new(data_dir: &Path) -> Self {
+    pub fn new(data_dir: &Path, bundled: Option<&Path>) -> Self {
         Self {
-            dir: data_dir.join("mises-a-jour"),
+            dirs: std::iter::once(data_dir.join("mises-a-jour"))
+                .chain(bundled.map(Path::to_path_buf))
+                .collect(),
             slots: Semaphore::new(MAX_DOWNLOADS),
         }
     }
 
+    /// Dossier où le propriétaire dépose des paquets.
     pub fn dir(&self) -> &Path {
-        &self.dir
+        &self.dirs[0]
     }
 
-    /// Catalogue déposé, si les applications l'accepteront.
-    pub fn catalog(&self) -> Option<Catalog> {
-        let signed = std::fs::read(self.dir.join(CATALOG_FILE)).ok()?;
-        match synkeus_update::open(&signed) {
-            Ok(catalog) => Some(catalog),
-            Err(e) => {
-                tracing::warn!("mise à jour ignorée par les applications : {e:#}");
-                None
-            }
-        }
+    /// Catalogue proposé et son dossier : la version la plus récente parmi
+    /// celles que les applications accepteront. Un dépôt oublié ne cache donc
+    /// pas les paquets d'une image plus récente.
+    pub fn current(&self) -> Option<(Catalog, &Path)> {
+        newest(
+            self.dirs
+                .iter()
+                .filter_map(|dir| Some((read_catalog(dir)?, dir.as_path()))),
+        )
     }
 
     /// Répond avec le fichier `name`.
@@ -81,9 +86,34 @@ impl Updates {
         if !safe_name(name) {
             return None;
         }
-        let file = tokio::fs::File::open(self.dir.join(name)).await.ok()?;
+        // Le catalogue et ses paquets viennent du même dossier : les deux
+        // peuvent contenir un fichier du même nom.
+        let dir = self.current().map_or(self.dir(), |(_, dir)| dir);
+        let file = tokio::fs::File::open(dir.join(name)).await.ok()?;
         let meta = file.metadata().await.ok()?;
         meta.is_file().then_some((file, meta.len()))
+    }
+}
+
+/// À version égale, le premier : les paquets déposés par le propriétaire.
+fn newest<'a>(catalogs: impl Iterator<Item = (Catalog, &'a Path)>) -> Option<(Catalog, &'a Path)> {
+    catalogs.reduce(|best, other| {
+        if other.0.newer_than(&best.0.version) {
+            other
+        } else {
+            best
+        }
+    })
+}
+
+fn read_catalog(dir: &Path) -> Option<Catalog> {
+    let signed = std::fs::read(dir.join(CATALOG_FILE)).ok()?;
+    match synkeus_update::open(&signed) {
+        Ok(catalog) => Some(catalog),
+        Err(e) => {
+            tracing::warn!("mise à jour ignorée ({}) : {e:#}", dir.display());
+            None
+        }
     }
 }
 
@@ -120,7 +150,7 @@ mod tests {
     #[tokio::test]
     async fn only_files_of_the_directory() {
         let data = std::env::temp_dir().join(format!("synkeus-serveur-maj-{}", std::process::id()));
-        let updates = Updates::new(&data);
+        let updates = Updates::new(&data, None);
         std::fs::create_dir_all(updates.dir().join("dossier")).unwrap();
         std::fs::write(data.join("ids.json"), "secret").unwrap();
         std::fs::write(updates.dir().join("paquet.deb"), "paquet").unwrap();
@@ -138,5 +168,25 @@ mod tests {
             assert_eq!(out.ends_with("\r\n\r\npaquet"), expected == "200", "{name}");
         }
         std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn most_recent_version_first() {
+        let choice = |versions: &[(&str, &'static str)]| {
+            newest(versions.iter().map(|&(version, dir)| {
+                let catalog = Catalog {
+                    version: version.into(),
+                    notes: String::new(),
+                    files: Default::default(),
+                };
+                (catalog, Path::new(dir))
+            }))
+            .map(|(_, dir)| dir.to_str().unwrap())
+        };
+        assert_eq!(choice(&[("1.0.0", "depot"), ("1.0.1", "image")]), Some("image"));
+        assert_eq!(choice(&[("1.0.10", "depot"), ("1.0.9", "image")]), Some("depot"));
+        assert_eq!(choice(&[("1.0.1", "depot"), ("1.0.1", "image")]), Some("depot"));
+        assert_eq!(choice(&[("1.0.1", "image")]), Some("image"));
+        assert_eq!(choice(&[]), None);
     }
 }

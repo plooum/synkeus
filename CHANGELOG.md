@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 1.0.1 — 2026-12-30
+
+Compatible avec les 0.3.x à 1.0.0 (même protocole) : clients et serveur peuvent être mis à jour séparément. Les applications sont identiques à la 1.0.0, seul le serveur change.
+
+- **Applications incluses dans l'image Docker** : la page de téléchargement et les mises à jour proposent aussitôt les applications de la même version, sans rien déposer ni passer par GitHub. Mettre à jour le conteneur suffit. L'image pèse environ 270 Mo.
+- Une version plus récente déposée dans `mises-a-jour/` passe devant celle de l'image, et un dépôt plus ancien ne la cache pas.
+- Le catalogue signé `version.json` accompagne les paquets de chaque version sur GitHub : un serveur installé sans Docker peut proposer les applications en les copiant avec lui.
+
 ## 1.0.0 — 2026-12-30
 
 Pour profiter des mises à jour, installez cette version à la main une dernière fois, et mettez aussi le serveur à jour.
