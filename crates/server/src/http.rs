@@ -461,17 +461,17 @@ pub async fn read_body<S: AsyncRead + Unpin>(
     Some(body)
 }
 
-/// Applications déposées, pour la page de téléchargement. Le mot de passe ne
+/// Applications proposées, pour la page de téléchargement. Le mot de passe ne
 /// protège que cette liste : les paquets, publics, se téléchargent aussi sans
 /// lui à l'adresse exacte que donne le catalogue des mises à jour.
 fn downloads(updates: &crate::maj::Updates) -> serde_json::Value {
-    let Some(catalog) = updates.catalog() else {
+    let Some((catalog, dir)) = updates.current() else {
         return serde_json::json!({ "version": null, "fichiers": [] });
     };
     let files: Vec<_> = catalog
         .files
         .iter()
-        .filter(|(_, p)| updates.dir().join(&p.name).is_file())
+        .filter(|(_, p)| dir.join(&p.name).is_file())
         .map(|(key, p)| serde_json::json!({ "cle": key, "nom": p.name, "taille": p.size }))
         .collect();
     serde_json::json!({ "version": catalog.version, "fichiers": files })

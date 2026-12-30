@@ -1,0 +1,1 @@
+Applications identiques à la 1.0.0 : seul le serveur change.

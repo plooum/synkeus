@@ -90,13 +90,10 @@ async fn main() -> Result<()> {
     } else {
         tracing::info!("tableau de bord désactivé : définissez admin_password pour l'activer");
     }
-    let updates = maj::Updates::new(&cfg.data_dir);
-    match updates.catalog() {
-        Some(c) => tracing::info!("mise à jour proposée aux applications : version {}", c.version),
-        None => tracing::info!(
-            "aucune mise à jour proposée aux applications ({})",
-            updates.dir().display()
-        ),
+    let updates = maj::Updates::new(&cfg.data_dir, cfg.packages_dir.as_deref());
+    match updates.current() {
+        Some((c, dir)) => tracing::info!("applications proposées : version {} ({})", c.version, dir.display()),
+        None => tracing::info!("aucune application proposée ({})", updates.dir().display()),
     }
     let shared = Arc::new(http::Shared {
         hub,

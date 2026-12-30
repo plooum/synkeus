@@ -116,7 +116,7 @@ Ouvrez ensuite `https://<adresse du serveur>:8443/` dans un navigateur et saisis
 - **votre proxy HTTPS** (Caddy, nginx, Traefik…), avec votre nom de domaine ;
 - **vos propres fichiers PEM**, à choisir dans la page.
 
-L'image existe pour x86_64 et ARM64. Elle ne contient que le serveur, qui tourne sans droits d'administration ; tout ce qu'il garde est dans le volume `synkeus-data`. Avec Docker Compose, prenez [`deploy/docker-compose.yml`](deploy/docker-compose.yml) ; la mise à jour tient alors en une commande :
+L'image existe pour x86_64 et ARM64. Elle contient le serveur, qui tourne sans droits d'administration, et les applications de la même version, qu'il propose sur sa [page de téléchargement](#page-de-téléchargement) et comme [mises à jour](#mises-à-jour). Tout ce qu'il garde est dans le volume `synkeus-data`. Avec Docker Compose, prenez [`deploy/docker-compose.yml`](deploy/docker-compose.yml) ; la mise à jour tient alors en une commande :
 
 ```bash
 docker compose pull && docker compose up -d
@@ -128,7 +128,7 @@ Pour refaire la configuration (mot de passe d'administration oublié, nouvelle a
 docker exec synkeus /synkeus-server --reset-setup && docker restart synkeus
 ```
 
-Pour fabriquer l'image depuis les sources : `docker build -t plooum/synkeus-server .`
+Pour fabriquer l'image depuis les sources, sans les applications : `docker build -t plooum/synkeus-server .`
 
 ### Sans Docker, en un script (Linux)
 
@@ -192,7 +192,7 @@ Depuis ce tableau de bord, **« Prendre la main »** ouvre le client web : on co
 
 `https://synkeus.exemple.org:8443/telecharger` donne les applications à vos proches, sans passer par GitHub. La page demande **un mot de passe de client**, celui qui servira ensuite dans l'application, puis propose d'abord le paquet de l'appareil et l'adresse de serveur à saisir. Le tableau de bord en copie le lien.
 
-Elle propose les paquets déposés pour les [mises à jour](#mises-à-jour) ; tant qu'il n'y en a pas, elle le dit. Le mot de passe protège la page, pas les paquets : ce sont les mêmes pour tout le monde, et les applications les téléchargent sans mot de passe pour se mettre à jour.
+Avec l'image Docker, les applications sont déjà là. Sans Docker, elle propose les paquets déposés pour les [mises à jour](#mises-à-jour) ; tant qu'il n'y en a pas, elle le dit. Le mot de passe protège la page, pas les paquets : ce sont les mêmes pour tout le monde, et les applications les téléchargent sans mot de passe pour se mettre à jour.
 
 ### Certificat
 
@@ -260,7 +260,7 @@ Pendant la session, le panneau **Discussion et fichiers** (tiroir à droite chez
 
 Le service système peut aussi installer seul les nouvelles versions, quand aucune session n'est en cours : *Installer les mises à jour sans demander*, dans l'onglet **Réglages** (Windows et Linux, désactivé au départ).
 
-**Proposer une version** : elle est distribuée par votre serveur, depuis `mises-a-jour/` dans son dossier de données. Le catalogue `version.json` est signé avec une clé qui reste sur l'ordinateur du mainteneur ; les applications n'acceptent que cette signature, et seulement une version plus récente que la leur. Avec les paquets d'une version officielle, copiez donc aussi son `version.json`. Si vous compilez SynKeus vous-même, créez votre clé (`cargo run -p synkeus-update -- cle <fichier>`), inscrivez la clé publique affichée dans [`crates/update/cle-publique.txt`](crates/update/cle-publique.txt) avant de compiler, puis publiez avec [`deploy/publier-mise-a-jour.sh`](deploy/publier-mise-a-jour.sh).
+**Proposer une version** : avec l'image Docker, mettez le conteneur à jour, elle contient les applications. Sans Docker, déposez les paquets dans `mises-a-jour/`, dans le dossier de données du serveur. Le catalogue `version.json` est signé avec une clé qui reste sur l'ordinateur du mainteneur ; les applications n'acceptent que cette signature, et seulement une version plus récente que la leur. Avec les paquets d'une version officielle, copiez donc aussi son `version.json`. Si vous compilez SynKeus vous-même, créez votre clé (`cargo run -p synkeus-update -- cle <fichier>`), inscrivez la clé publique affichée dans [`crates/update/cle-publique.txt`](crates/update/cle-publique.txt) avant de compiler, puis publiez avec [`deploy/publier-mise-a-jour.sh`](deploy/publier-mise-a-jour.sh).
 
 ### Code de sécurité
 

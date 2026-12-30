@@ -101,7 +101,7 @@ docker logs synkeus   # shows the first-time setup code
 
 Then open `https://<server address>:8443/` in a browser and enter that code: the page (in French; the [guide](docs/guide.en.md#set-it-up) translates it) asks for the server's address, the certificate and both passwords, then the server starts. Without the code, nobody can set it up in your place. For the certificate: automatic (self-signed), your own HTTPS reverse proxy, or your own PEM files.
 
-The image exists for x86_64 and ARM64. It holds nothing but the server, which runs without administrator rights; everything it keeps is in the `synkeus-data` volume. With Docker Compose, use [`deploy/docker-compose.yml`](deploy/docker-compose.yml); updating is then a single command:
+The image exists for x86_64 and ARM64. It holds the server, which runs without administrator rights, and the applications of the same version, offered on its download page and as updates. Everything it keeps is in the `synkeus-data` volume. With Docker Compose, use [`deploy/docker-compose.yml`](deploy/docker-compose.yml); updating is then a single command:
 
 ```bash
 docker compose pull && docker compose up -d

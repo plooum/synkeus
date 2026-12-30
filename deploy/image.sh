@@ -2,14 +2,18 @@
 # Fabrique l'image Docker du serveur à partir de ses binaires statiques, pour
 # x86_64 et ARM64, sans rien compiler.
 #
-#   sh deploy/image.sh <dossier des archives musl> <version> <image>...
+#   sh deploy/image.sh <dossier des paquets> <version> <image>...
+#
+# Le dossier contient les archives musl du serveur. S'il contient aussi un
+# catalogue signé (version.json, voir signer-paquets.sh), les applications qu'il
+# liste entrent dans l'image : le serveur les propose sans autre dépôt.
 #
 # Chaque image porte deux étiquettes : la version, et « latest » que suivent les
 # serveurs installés. Avec PUBLIER=1, elles partent vers leur registre (docker
 # login d'abord) ; sinon l'image reste sur cet ordinateur.
 set -eu
 
-[ $# -ge 3 ] || { sed -n '2,10p' "$0" >&2; exit 2; }
+[ $# -ge 3 ] || { sed -n '2,14p' "$0" >&2; exit 2; }
 archives=$1 version=$2
 shift 2
 tmp=$(mktemp -d)
@@ -25,17 +29,31 @@ for pair in x86_64:amd64 aarch64:arm64; do
 done
 [ -n "$platforms" ] || { echo "Aucune archive du serveur $version dans $archives" >&2; exit 1; }
 
-mkdir "$tmp/data"
+mkdir "$tmp/data" "$tmp/paquets"
+if [ -f "$archives/version.json" ]; then
+  # Le catalogue est un texte JSON dans du JSON : \"name\":\"…\".
+  grep -oE 'name\\":\\"[A-Za-z0-9._-]+' "$archives/version.json" | sed 's/.*"//' >"$tmp/liste"
+  grep -qF "\\\"version\\\":\\\"$version\\\"" "$archives/version.json" \
+    || { echo "version.json n'est pas celui de la version $version" >&2; exit 1; }
+  while read -r name; do cp "$archives/$name" "$tmp/paquets/"; done <"$tmp/liste"
+  cp "$archives/version.json" "$tmp/paquets/"
+  chmod 644 "$tmp/paquets"/*
+  echo "$(wc -l <"$tmp/liste") applications dans l'image"
+else
+  echo "Pas de version.json : image sans les applications" >&2
+fi
 cat >"$tmp/Dockerfile" <<'EOF'
 FROM scratch
 ARG TARGETARCH
+# Les applications d'abord : la même couche sert aux deux types de processeur.
+COPY paquets /paquets
 COPY --chmod=755 $TARGETARCH/synkeus-server /synkeus-server
 # Tout est dans /data ; le serveur n'a aucun droit d'administration.
 COPY --chown=10001:10001 data /data
 USER 10001:10001
 VOLUME /data
 EXPOSE 8443
-ENV SYNKEUS_CONFIG=/data/synkeus-server.toml SYNKEUS_DATA_DIR=/data SYNKEUS_SETUP=true
+ENV SYNKEUS_CONFIG=/data/synkeus-server.toml SYNKEUS_DATA_DIR=/data SYNKEUS_SETUP=true SYNKEUS_PACKAGES_DIR=/paquets
 STOPSIGNAL SIGINT
 ENTRYPOINT ["/synkeus-server"]
 EOF
