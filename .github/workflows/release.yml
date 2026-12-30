@@ -138,7 +138,7 @@ jobs:
           # Les deux types de processeur, ou rien : « latest » doit convenir partout.
           [ "$(ls archives | wc -l)" = 2 ] || { echo "::error::il manque une archive du serveur"; exit 1; }
           if gh release download "$TAG" --dir archives --pattern version.json; then
-            gh release download "$TAG" --dir archives --pattern 'Syn*eus[-_]*'
+            gh release download "$TAG" --dir archives --pattern 'Synkeus*' --pattern 'SynKeus*'
           fi
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           PUBLIER=1 sh deploy/image.sh archives "${TAG#v}" "ghcr.io/${GITHUB_REPOSITORY,,}-server"
