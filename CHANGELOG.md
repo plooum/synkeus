@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 1.0.3 — 2027-01-01
+
+Compatible avec les 0.3.x à 1.0.2 (même protocole) : clients et serveur peuvent être mis à jour séparément. Les applications sont identiques à la 1.0.2, seul le serveur change.
+
+- **Serveur affiché dans un autre site** : le réglage `frame_origins` (`--frame-origins`, `SYNKEUS_FRAME_ORIGINS`) donne les sites autorisés à afficher les pages du serveur dans un cadre, par exemple un portail. Aucun par défaut, comme avant. Mettez le serveur à jour avant d'ajouter ce réglage : les versions précédentes ne le connaissent pas et refuseraient de démarrer.
+
 ## 1.0.2 — 2027-01-01
 
 Compatible avec les 0.3.x à 1.0.1 (même protocole) : clients et serveur peuvent être mis à jour séparément.

@@ -163,6 +163,7 @@ Options principales (aussi disponibles en variables `SYNKEUS_*` ou dans un fichi
 | `--data-dir` | Numéros attribués, mots de passe des clients, certificat auto-signé | `data` |
 | `--tls-cert`, `--tls-key` | Certificat et clé PEM (Let's Encrypt…) | auto-signé |
 | `--no-tls` | Uniquement derrière un proxy inverse HTTPS | — |
+| `--frame-origins` | Sites HTTPS autorisés à afficher les pages du serveur dans un cadre (iframe), séparés par des virgules. La connexion au tableau de bord n'y fonctionne que si le site partage le domaine du serveur | aucun |
 
 **Aucun mot de passe n'est enregistré en clair** : `password` et `admin_password` acceptent une empreinte Argon2id. Un mot de passe écrit en clair dans le fichier est remplacé par son empreinte au démarrage ; si le serveur n'a pas le droit de modifier ce fichier (cas du service systemd), il le signale, et cette commande s'en charge :
 

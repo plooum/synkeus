@@ -48,6 +48,11 @@ pub struct Args {
     /// Désactive TLS : uniquement derrière un proxy inverse HTTPS (Caddy, nginx…).
     #[arg(long, env = "SYNKEUS_NO_TLS")]
     pub no_tls: bool,
+    /// Sites autorisés à afficher les pages du serveur dans un cadre (iframe),
+    /// par exemple https://portail.exemple.org, séparés par des virgules.
+    /// Aucun par défaut.
+    #[arg(long, env = "SYNKEUS_FRAME_ORIGINS", value_delimiter = ',')]
+    pub frame_origins: Option<Vec<String>>,
     /// Lit un mot de passe sur l'entrée standard, affiche son empreinte
     /// Argon2id (à mettre dans la configuration), puis s'arrête.
     #[arg(long)]
@@ -114,6 +119,7 @@ struct FileConfig {
     password: Option<String>,
     admin_password: Option<String>,
     data_dir: Option<PathBuf>,
+    frame_origins: Vec<String>,
     tls: FileTls,
 }
 
@@ -137,6 +143,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Applications livrées avec le serveur (image Docker).
     pub packages_dir: Option<PathBuf>,
+    /// Valeur de `frame-ancestors` pour les pages : qui peut les encadrer.
+    pub frame_ancestors: String,
     pub tls: TlsMode,
 }
 
@@ -191,6 +199,8 @@ impl Config {
         let admin_password = admin_password.as_deref().map(Secret::from_config).transpose()?;
         let data_dir = args.data_dir.or(file.data_dir).unwrap_or_else(default_data_dir);
 
+        let frame_ancestors = frame_ancestors(&args.frame_origins.unwrap_or(file.frame_origins))?;
+
         let tls_enabled = !args.no_tls && file.tls.enabled.unwrap_or(true);
         let tls = if !tls_enabled {
             TlsMode::Off
@@ -211,6 +221,7 @@ impl Config {
             admin_password,
             data_dir,
             packages_dir: args.packages_dir,
+            frame_ancestors,
             tls,
         })
     }
@@ -223,6 +234,26 @@ fn config_path(args: &Args) -> Option<PathBuf> {
         // Tout est donné par des variables : le fichier est facultatif.
         .filter(|p| !args.setup || p.exists())
         .or_else(|| default.exists().then(|| default.to_path_buf()))
+}
+
+/// Ces adresses finissent dans un en-tête HTTP et ouvrent le tableau de bord au
+/// détournement de clic : ni joker, ni chemin, ni rien d'autre que
+/// `https://nom[:port]`.
+fn frame_ancestors(origins: &[String]) -> Result<String> {
+    let mut out = Vec::new();
+    for origin in origins.iter().map(|o| o.trim()).filter(|o| !o.is_empty()) {
+        let valid = origin.strip_prefix("https://").is_some_and(|rest| {
+            let (host, port) = rest.split_once(':').map_or((rest, None), |(h, p)| (h, Some(p)));
+            !host.is_empty()
+                && host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                && port.is_none_or(|p| p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok())
+        });
+        if !valid {
+            bail!("frame_origins : « {origin} » n'est pas de la forme https://nom ou https://nom:port");
+        }
+        out.push(origin);
+    }
+    Ok(if out.is_empty() { "'none'".into() } else { out.join(" ") })
 }
 
 fn is_clear(value: &Option<String>) -> bool {
@@ -327,6 +358,31 @@ fn read_file(path: &Path) -> Result<FileConfig> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_origins() {
+        let list = |o: &[&str]| frame_ancestors(&o.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(list(&[]).unwrap(), "'none'");
+        assert_eq!(list(&[""]).unwrap(), "'none'", "variable vide");
+        assert_eq!(
+            list(&["https://portail.exemple.org", " https://b.exemple.org:8443"]).unwrap(),
+            "https://portail.exemple.org https://b.exemple.org:8443"
+        );
+        for bad in [
+            "*",
+            "https://",
+            "https://*.exemple.org",
+            "http://exemple.org",
+            "exemple.org",
+            "https://exemple.org/",
+            "https://exemple.org:",
+            "https://exemple.org:99999",
+            "https://a.org; script-src *",
+            "https://a.org\r\nX: y",
+        ] {
+            assert!(list(&[bad]).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn hashes_file_in_place() {

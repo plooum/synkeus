@@ -324,7 +324,7 @@ async fn route<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request, addr
                 return json(200, &downloads(updates).to_string(), &[]);
             }
             match FILES.iter().find(|(p, _, _)| *p == path) {
-                Some((_, mime, data)) => response(200, mime, data, &[]),
+                Some((_, mime, data)) => framed_response(200, mime, data, &[], &cfg.frame_ancestors),
                 None => response(404, "text/plain; charset=utf-8", "Page introuvable".as_bytes(), &[]),
             }
         }
@@ -531,6 +531,11 @@ pub fn json(status: u16, body: &str, extra: &[(&str, &str)]) -> Vec<u8> {
 }
 
 pub fn response(status: u16, mime: &str, body: &[u8], extra: &[(&str, &str)]) -> Vec<u8> {
+    framed_response(status, mime, body, extra, "'none'")
+}
+
+/// Réponse que les sites de `ancestors` peuvent afficher dans un cadre.
+fn framed_response(status: u16, mime: &str, body: &[u8], extra: &[(&str, &str)], ancestors: &str) -> Vec<u8> {
     let reason = match status {
         200 => "OK",
         307 => "Temporary Redirect",
@@ -545,7 +550,7 @@ pub fn response(status: u16, mime: &str, body: &[u8], extra: &[(&str, &str)]) ->
     let mut head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\
          Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n",
+         Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; frame-ancestors {ancestors}; base-uri 'none'; form-action 'self'\r\n",
         body.len()
     );
     for (k, v) in extra {

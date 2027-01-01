@@ -32,6 +32,12 @@ id_length = 9
 # certificat auto-signé.
 data_dir = "data"
 
+# Sites autorisés à afficher les pages du serveur dans un cadre (iframe), par
+# exemple un portail. Aucun par défaut. N'indiquez que des sites de confiance.
+# Pour que la connexion au tableau de bord y fonctionne, le site doit être en
+# HTTPS sur le même domaine que ce serveur (ou un de ses sous-domaines).
+# frame_origins = ["https://portail.exemple.org"]
+
 [tls]
 # Désactivez TLS uniquement derrière un proxy inverse HTTPS (Caddy, nginx…).
 enabled = true

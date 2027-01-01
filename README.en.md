@@ -146,6 +146,7 @@ Main options (also available as `SYNKEUS_*` variables or in a TOML file, see [`d
 | `--data-dir` | Assigned numbers, client passwords, self-signed certificate | `data` |
 | `--tls-cert`, `--tls-key` | PEM certificate and key | self-signed |
 | `--no-tls` | Only behind an HTTPS reverse proxy | — |
+| `--frame-origins` | HTTPS sites allowed to show the server's pages in a frame (iframe), separated by commas. Signing in to the dashboard there only works if the site shares the server's domain | none |
 
 Without any client password, anyone can connect to the server.
 

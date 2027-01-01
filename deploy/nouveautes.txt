@@ -1,1 +1,1 @@
-Nouvelle fenêtre « À propos » : version installée, auteur et licence.
+Applications identiques à la 1.0.2 : seul le serveur change.
