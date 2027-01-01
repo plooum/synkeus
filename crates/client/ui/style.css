@@ -47,7 +47,10 @@ small { font-size: .82rem; }
   justify-content: space-between;
   padding: 1rem 1.8rem .8rem;
 }
-.brand { display: flex; align-items: center; gap: .65rem; font-weight: 700; font-size: 1.25rem; letter-spacing: .01em; }
+.brand {
+  display: flex; align-items: center; gap: .65rem; padding: 0; border: 0; background: none; color: inherit; cursor: pointer;
+  font: inherit; font-weight: 700; font-size: 1.25rem; letter-spacing: .01em;
+}
 .brand img { border-radius: 8px; }
 .brand-k { color: var(--accent); }
 
@@ -225,7 +228,7 @@ small { font-size: .82rem; }
 /* ------------------------------------------------------------ réglages et cartes */
 
 .view-settings { width: 100%; max-width: 50rem; margin: 0 auto; }
-.about { text-align: center; font-size: .8rem; margin: 0 0 .4rem; }
+.about-line { text-align: center; margin: 0 0 .4rem; }
 .card {
   background: var(--card);
   border: 1px solid var(--border);
@@ -363,6 +366,10 @@ input:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px 
   box-shadow: 0 20px 60px rgb(0 0 0 / 30%);
 }
 .dialog::backdrop { background: rgb(5 10 25 / 65%); }
+.about { width: min(24rem, 92vw); text-align: center; }
+.about h2 { margin: .5rem 0 .2rem; }
+.about .row { justify-content: center; }
+#version { user-select: text; -webkit-user-select: text; }
 .big-id { font-size: 1.3rem; letter-spacing: .05em; color: var(--accent-strong); }
 .fingerprint {
   display: block; margin: .6rem 0; padding: .7rem .8rem; border-radius: 8px;

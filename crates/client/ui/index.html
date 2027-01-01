@@ -25,10 +25,10 @@
   </div>
 
   <header class="topbar">
-    <div class="brand">
+    <button type="button" class="brand about-open" title="À propos de SynKeus" aria-label="À propos de SynKeus">
       <img src="logo.png" alt="" width="32" height="32">
       <span>Syn<span class="brand-k">K</span>eus</span>
-    </div>
+    </button>
     <div id="status-pill" class="pill pill-off"><span class="dot"></span><span id="status-text">Déconnecté</span></div>
   </header>
 
@@ -218,7 +218,7 @@
         </div>
       </section>
 
-      <p class="about muted">SynKeus <span id="version"></span> · logiciel libre</p>
+      <p class="about-line"><button type="button" class="btn btn-ghost btn-small about-open">À propos de SynKeus…</button></p>
     </section>
 
     <!-- Formulaire du serveur, placé par app.js dans l'accueil ou les réglages. -->
@@ -348,6 +348,18 @@
     <div class="row row-end">
       <button id="cert-cancel" class="btn btn-secondary">Annuler</button>
       <button id="cert-trust" class="btn btn-primary">Les empreintes sont identiques : faire confiance</button>
+    </div>
+  </dialog>
+
+  <!-- À propos : ouvert par le nom de l'application, en haut, et par les réglages -->
+  <dialog id="about-dialog" class="dialog about" aria-labelledby="about-title">
+    <img src="logo.png" alt="" width="64" height="64">
+    <h2 id="about-title">Syn<span class="brand-k">K</span>eus</h2>
+    <p>Version <span id="version"></span></p>
+    <p>Réalisé par Plooum</p>
+    <p class="muted">Logiciel libre, licence AGPL-3.0-or-later</p>
+    <div class="row">
+      <button id="about-close" class="btn btn-primary" type="button">Fermer</button>
     </div>
   </dialog>
 

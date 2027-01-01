@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 1.0.2 — 2027-01-01
+
+Compatible avec les 0.3.x à 1.0.1 (même protocole) : clients et serveur peuvent être mis à jour séparément.
+
+- **Fenêtre « À propos »** : le numéro de la version installée, l'auteur et la licence, par le nom SynKeus en haut à gauche ou par les Réglages.
+
 ## 1.0.1 — 2026-12-30
 
 Compatible avec les 0.3.x à 1.0.0 (même protocole) : clients et serveur peuvent être mis à jour séparément. Les applications sont identiques à la 1.0.0, seul le serveur change.

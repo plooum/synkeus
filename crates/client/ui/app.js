@@ -1083,6 +1083,11 @@ $('cert-trust').addEventListener('click', () => {
 });
 $('cert-cancel').addEventListener('click', () => $('cert-dialog').close());
 
+for (const button of document.querySelectorAll('.about-open')) {
+  button.addEventListener('click', () => $('about-dialog').showModal());
+}
+$('about-close').addEventListener('click', () => $('about-dialog').close());
+
 $('chat-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const input = $('chat-input');
