@@ -128,7 +128,13 @@ body.controle.viewing .brand { margin-right: 0; font-size: 1rem; }
 .passwords { margin-top: .9rem; }
 .pw-main { display: grid; gap: .1rem; margin-right: auto; min-width: 0; }
 .pw-main .muted { font-size: .85rem; }
-.btn-delete.armed { background: var(--danger-bg); color: #fff; }
+.deleted { margin-top: 1.4rem; }
+.deleted h3 { font-size: .95rem; margin: 0 0 .2rem; }
+.deleted p { margin: 0; font-size: .88rem; }
+.confirm { color: var(--text); max-width: min(30rem, 92vw); }
+.confirm::backdrop { background: rgb(7 12 27 / 70%); }
+.confirm h2, .confirm p { overflow-wrap: anywhere; }
+.confirm .row-actions { justify-content: flex-end; }
 .pw-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: .8rem; align-items: end; margin-top: 1rem; }
 .pw-form small { font-weight: 400; }
 #pw-error { margin-top: .6rem; }

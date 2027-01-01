@@ -156,7 +156,7 @@ function renderAccess() {
     const del = node('button', 'btn btn-ghost btn-small btn-delete', 'Supprimer');
     del.type = 'button';
     del.title = n ? `Supprime ce mot de passe et déconnecte ${n} appareil(s).` : 'Supprime ce mot de passe.';
-    del.addEventListener('click', () => removeAccess(p, del));
+    del.addEventListener('click', () => askRemove(p));
     rows.push(accessRow(p.nom, [
       `créé le ${date(p.cree)}`,
       p.dernier_usage ? `dernière connexion le ${date(p.dernier_usage)}` : 'jamais utilisé',
@@ -165,6 +165,15 @@ function renderAccess() {
   }
   $('passwords').replaceChildren(...rows);
   $('passwords').hidden = rows.length === 0;
+
+  const deleted = access.supprimes || [];
+  $('pw-deleted').replaceChildren(...deleted.map((p) => {
+    const back = node('button', 'btn btn-ghost btn-small', 'Rétablir');
+    back.type = 'button';
+    back.addEventListener('click', () => changeAccess('retablir', p.id));
+    return accessRow(p.nom, [`supprimé le ${date(p.supprime)}`, `récupérable jusqu'au ${date(p.expire)}`], back);
+  }));
+  $('pw-deleted-box').hidden = deleted.length === 0;
 }
 
 async function loadAccess() {
@@ -189,27 +198,47 @@ function capitalize(text) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-// Suppression en deux clics.
-async function removeAccess(p, button) {
-  if (!button.dataset.armed) {
-    button.dataset.armed = '1';
-    button.textContent = 'Confirmer ?';
-    button.classList.add('armed');
-    setTimeout(() => {
-      delete button.dataset.armed;
-      button.textContent = 'Supprimer';
-      button.classList.remove('armed');
-    }, 4000);
-    return;
-  }
+// Supprime ou rétablit un mot de passe.
+async function changeAccess(action, id) {
+  $('pw-error').hidden = true;
   try {
-    await post('api/acces/supprimer', { id: p.id });
+    await post(`api/acces/${action}`, { id });
   } catch (e) {
     $('pw-error').textContent = `${capitalize(e.message)}.`;
     $('pw-error').hidden = false;
   }
   await loadAccess();
 }
+
+// La suppression se confirme dans une fenêtre qui nomme le mot de passe. Son
+// bouton ne répond qu'après un instant : un double-clic ne supprime rien.
+const CONFIRM_DELAY = 1000;
+let removing = null; // mot de passe à supprimer
+let confirmTimer = 0;
+
+function askRemove(p) {
+  removing = p;
+  const n = online(p.id);
+  $('pw-delete-name').textContent = `« ${p.nom} »`;
+  $('pw-delete-online').textContent = `${n} appareil(s) en ligne avec ce mot de passe : déconnexion immédiate.`;
+  $('pw-delete-online').hidden = n === 0;
+  $('pw-delete-last').hidden = access.fichier || access.mots_de_passe.length > 1;
+  $('pw-delete-ok').disabled = true;
+  clearTimeout(confirmTimer);
+  confirmTimer = setTimeout(() => { $('pw-delete-ok').disabled = false; }, CONFIRM_DELAY);
+  $('pw-delete').showModal();
+}
+
+$('pw-delete').addEventListener('close', () => {
+  clearTimeout(confirmTimer);
+  removing = null;
+});
+$('pw-delete-cancel').addEventListener('click', () => $('pw-delete').close());
+$('pw-delete-ok').addEventListener('click', () => {
+  const p = removing;
+  $('pw-delete').close();
+  if (p) changeAccess('supprimer', p.id);
+});
 
 $('pw-form').addEventListener('submit', async (e) => {
   e.preventDefault();

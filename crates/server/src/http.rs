@@ -387,7 +387,7 @@ async fn route<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request, addr
             }
             json(200, &downloads(updates).to_string(), &[])
         }
-        ("POST", "/api/acces" | "/api/acces/supprimer") => {
+        ("POST", "/api/acces" | "/api/acces/supprimer" | "/api/acces/retablir") => {
             // Le cookie est en SameSite=Strict ; l'origine est vérifiée en plus.
             if !authed || !req.same_origin() {
                 return json(401, r#"{"erreur":"connexion requise"}"#, &[]);
@@ -399,12 +399,22 @@ async fn route<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request, addr
             let field = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
             if req.path == "/api/acces" {
                 let password = field("mot_de_passe");
-                let (passwords, name) = (passwords.clone(), field("nom"));
-                match crate::secret::run(move || passwords.create(&name, Some(password.as_str()))).await {
+                let (pw, name) = (passwords.clone(), field("nom"));
+                match crate::secret::run(move || pw.create(&name, Some(password.as_str()))).await {
                     Ok((view, clear)) => {
+                        passwords.journal("création", &view.id, &view.nom, addr);
                         tracing::info!("{addr} : mot de passe client « {} » créé", view.nom);
                         let out = serde_json::json!({ "acces": view, "mot_de_passe": clear });
                         json(200, &out.to_string(), &[])
+                    }
+                    Err(e) => json(400, &serde_json::json!({ "erreur": e }).to_string(), &[]),
+                }
+            } else if req.path == "/api/acces/retablir" {
+                match passwords.restore(&field("id")) {
+                    Ok(view) => {
+                        passwords.journal("rétablissement", &view.id, &view.nom, addr);
+                        tracing::info!("{addr} : mot de passe client « {} » rétabli", view.nom);
+                        json(200, &serde_json::json!({ "acces": view }).to_string(), &[])
                     }
                     Err(e) => json(400, &serde_json::json!({ "erreur": e }).to_string(), &[]),
                 }
@@ -413,6 +423,7 @@ async fn route<S: AsyncRead + Unpin>(stream: &mut Replay<S>, req: &Request, addr
                 let Some(name) = passwords.remove(&id) else {
                     return json(404, r#"{"erreur":"mot de passe introuvable"}"#, &[]);
                 };
+                passwords.journal("suppression", &id, &name, addr);
                 let n = hub.disconnect_access(&id);
                 tracing::info!("{addr} : mot de passe client « {name} » supprimé, {n} appareil(s) déconnecté(s)");
                 json(200, &serde_json::json!({ "deconnectes": n }).to_string(), &[])
@@ -483,6 +494,7 @@ fn access_list(passwords: &ClientPasswords) -> serde_json::Value {
         "ouvert": passwords.is_open(),
         "fichier": passwords.has_config_password(),
         "mots_de_passe": passwords.list(),
+        "supprimes": passwords.deleted(),
     })
 }
 

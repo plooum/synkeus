@@ -3,6 +3,10 @@
 //! un mot de passe n'est montré qu'à sa création. Le mot de passe du fichier
 //! de configuration (`password`) reste accepté à côté.
 //!
+//! Un mot de passe supprimé reste récupérable [`KEEP_DELETED`] secondes, et
+//! chaque création, suppression ou rétablissement est noté dans un journal à
+//! côté du fichier : il survit au remplacement du conteneur.
+//!
 //! Aucun de ces mots de passe n'ouvre le tableau de bord, réservé au mot de
 //! passe d'administration.
 
@@ -14,7 +18,7 @@ use anyhow::{Context, Result};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use synkeus_proto::password;
+use synkeus_proto::password::{self, Key};
 
 use crate::secret::Secret;
 
@@ -27,10 +31,24 @@ const MAX_NAME: usize = 64;
 const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 /// La date de dernière utilisation n'est réécrite sur le disque qu'au-delà de ce délai.
 const LAST_USED_STEP: u64 = 600;
+/// Un mot de passe supprimé peut être rétabli pendant 30 jours.
+pub const KEEP_DELETED: u64 = 30 * 24 * 3600;
+/// Journal des créations, suppressions et rétablissements (une ligne JSON chacun).
+const JOURNAL: &str = "mots-de-passe.journal";
 
 #[derive(Serialize, Deserialize, Default)]
 struct Stored {
     passwords: Vec<Entry>,
+    /// Supprimés depuis moins de [`KEEP_DELETED`] : refusés, mais récupérables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deleted: Vec<Deleted>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Deleted {
+    #[serde(flatten)]
+    entry: Entry,
+    deleted: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -55,6 +73,16 @@ pub struct EntryView {
     pub nom: String,
     pub cree: u64,
     pub dernier_usage: Option<u64>,
+}
+
+/// Mot de passe supprimé, encore récupérable.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeletedView {
+    pub id: String,
+    pub nom: String,
+    pub supprime: u64,
+    /// Date de l'effacement définitif.
+    pub expire: u64,
 }
 
 /// Mot de passe avec lequel un client s'est connecté.
@@ -128,13 +156,10 @@ impl ClientPasswords {
         }
         let sent_key = password::parse_key(given);
         let salt = self.salt();
-        let key = match sent_key {
-            Some(key) => key,
-            None => password::derive(given, &salt)?,
-        };
+        let keys = sent_key.map_or_else(|| self.keys(given), |key| vec![key]);
         let mut st = self.lock();
         let found = st.passwords.iter_mut().find(|e| match e.secret() {
-            Some(secret) => secret.verify_key(&key),
+            Some(secret) => keys.iter().any(|k| secret.verify_key(k)),
             None => sent_key.is_none() && e.matches_old(given),
         });
         if let Some(entry) = found {
@@ -167,11 +192,27 @@ impl ClientPasswords {
         })
     }
 
-    /// Sel commun aux mots de passe créés ici.
+    /// Sel commun aux mots de passe créés ici, y compris les supprimés : un mot
+    /// de passe rétabli garde ainsi le même sel que ceux créés entre-temps.
     fn salt(&self) -> [u8; 16] {
         let st = self.lock();
-        let used = st.passwords.iter().find_map(Entry::secret);
+        let deleted = st.deleted.iter().map(|d| &d.entry);
+        let used = st.passwords.iter().chain(deleted).find_map(Entry::secret);
         used.map_or(self.new_salt, |s| s.salt())
+    }
+
+    /// Clés tirées de `given` avec chaque sel en usage. Il n'y en a qu'un,
+    /// sauf si des entrées d'une sauvegarde ont été ajoutées au fichier.
+    fn keys(&self, given: &str) -> Vec<Key> {
+        let mut salts: Vec<_> = self
+            .lock()
+            .passwords
+            .iter()
+            .filter_map(|e| Some(e.secret()?.salt()))
+            .collect();
+        salts.sort_unstable();
+        salts.dedup();
+        salts.iter().filter_map(|s| password::derive(given, s)).collect()
     }
 
     pub fn list(&self) -> Vec<EntryView> {
@@ -206,7 +247,7 @@ impl ClientPasswords {
             return Err("ce mot de passe est déjà celui du fichier de configuration".into());
         }
         let salt = self.salt();
-        let key = password::derive(&password, &salt).ok_or("calcul de l'empreinte impossible")?;
+        let keys = self.keys(&password);
         let secret = Secret::with_salt(&password, salt).map_err(|e| e.to_string())?;
         let mut st = self.lock();
         if st.passwords.iter().any(|e| e.name.eq_ignore_ascii_case(name)) {
@@ -214,7 +255,7 @@ impl ClientPasswords {
         }
         let taken = |e: &Entry| {
             e.secret()
-                .map_or_else(|| e.matches_old(&password), |s| s.verify_key(&key))
+                .map_or_else(|| e.matches_old(&password), |s| keys.iter().any(|k| s.verify_key(k)))
         };
         if st.passwords.iter().any(taken) {
             return Err("ce mot de passe est déjà utilisé : choisissez-en un autre".into());
@@ -233,13 +274,67 @@ impl ClientPasswords {
         Ok((view, password))
     }
 
-    /// Supprime un mot de passe ; renvoie son nom s'il existait.
+    /// Supprime un mot de passe ; renvoie son nom s'il existait. Il est aussitôt
+    /// refusé, mais [`restore`](Self::restore) peut le rétablir pendant 30 jours.
     pub fn remove(&self, id: &str) -> Option<String> {
         let mut st = self.lock();
         let pos = st.passwords.iter().position(|e| e.id == id)?;
-        let removed = st.passwords.remove(pos);
+        let entry = st.passwords.remove(pos);
+        let name = entry.name.clone();
+        let now = now();
+        st.deleted.retain(|d| d.kept(now));
+        st.deleted.push(Deleted { entry, deleted: now });
         self.save(&st);
-        Some(removed.name)
+        Some(name)
+    }
+
+    /// Mots de passe supprimés encore récupérables, le plus récent d'abord.
+    pub fn deleted(&self) -> Vec<DeletedView> {
+        let now = now();
+        let st = self.lock();
+        let kept = st.deleted.iter().rev().filter(|d| d.kept(now));
+        kept.map(Deleted::view).collect()
+    }
+
+    /// Rétablit un mot de passe supprimé, tel qu'il était.
+    pub fn restore(&self, id: &str) -> Result<EntryView, String> {
+        let now = now();
+        let mut st = self.lock();
+        let pos = st
+            .deleted
+            .iter()
+            .position(|d| d.entry.id == id && d.kept(now))
+            .ok_or("ce mot de passe n'est plus récupérable")?;
+        let entry = &st.deleted[pos].entry;
+        if st.passwords.iter().any(|e| e.name.eq_ignore_ascii_case(&entry.name)) {
+            return Err(format!("un mot de passe s'appelle déjà « {} »", entry.name));
+        }
+        if let Some(same) = st.passwords.iter().find(|e| e.hash == entry.hash) {
+            return Err(format!("ce mot de passe est déjà celui de « {} »", same.name));
+        }
+        let entry = st.deleted.remove(pos).entry;
+        let view = entry.view();
+        st.passwords.push(entry);
+        self.save(&st);
+        Ok(view)
+    }
+
+    /// Note une action dans le journal : sa date, le mot de passe et l'adresse
+    /// de l'administrateur.
+    pub fn journal(&self, action: &str, id: &str, name: &str, addr: &str) {
+        use std::io::Write;
+        let path = self.path.with_file_name(JOURNAL);
+        let line = serde_json::json!({
+            "date": utc(now()), "action": action, "nom": name, "id": id, "adresse": addr,
+        });
+        let mut options = std::fs::OpenOptions::new();
+        options.append(true).create(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let written = options.open(&path).and_then(|mut f| writeln!(f, "{line}"));
+        if let Err(e) = written {
+            tracing::error!("impossible d'écrire dans {} : {e}", path.display());
+        }
     }
 
     fn save(&self, st: &Stored) {
@@ -254,6 +349,25 @@ impl ClientPasswords {
         };
         if let Err(e) = write() {
             tracing::error!("impossible d'enregistrer les mots de passe : {e:#}");
+        }
+    }
+}
+
+impl Deleted {
+    fn expires(&self) -> u64 {
+        self.deleted.saturating_add(KEEP_DELETED)
+    }
+
+    fn kept(&self, now: u64) -> bool {
+        now < self.expires()
+    }
+
+    fn view(&self) -> DeletedView {
+        DeletedView {
+            id: self.entry.id.clone(),
+            nom: self.entry.name.clone(),
+            supprime: self.deleted,
+            expire: self.expires(),
         }
     }
 }
@@ -322,6 +436,22 @@ pub fn generate() -> String {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Date et heure UTC, par exemple `2026-12-30T11:41:40Z`.
+fn utc(secs: u64) -> String {
+    // Jours depuis le 1er mars de l'an 0 : le 29 février finit l'année.
+    let days = secs / 86_400 + 719_468;
+    let era = days / 146_097;
+    let doe = days % 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    let (h, m, s) = (secs / 3_600 % 24, secs / 60 % 60, secs % 60);
+    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
 #[cfg(test)]
@@ -400,6 +530,93 @@ mod tests {
         assert_eq!(again.remove(&view.id).as_deref(), Some("Famille Martin"));
         assert!(again.is_open());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Une suppression se rattrape, même après un redémarrage et la création
+    /// d'un autre mot de passe ; les deux fonctionnent ensuite.
+    #[test]
+    fn restores_deleted() {
+        let path = temp("retabli");
+        let pw = ClientPasswords::load(&path, None, None).unwrap();
+        let (first, _) = pw.create("Parents", Some("maison-2026")).unwrap();
+        let salt = pw.check("maison-2026").unwrap().salt.unwrap();
+        let key = password::client_key("maison-2026", &salt).unwrap();
+        assert_eq!(pw.remove(&first.id).as_deref(), Some("Parents"));
+        assert!(pw.list().is_empty());
+
+        let pw = ClientPasswords::load(&path, None, None).unwrap();
+        let (second, _) = pw.create("Bureau", Some("bureau-2026")).unwrap();
+        assert!(pw.check("maison-2026").is_none() && pw.check(&key).is_none());
+        assert_eq!(pw.deleted()[0].nom, "Parents");
+        assert_eq!(pw.restore(&first.id).unwrap().id, first.id);
+        assert!(pw.deleted().is_empty() && pw.restore(&first.id).is_err());
+        for given in ["maison-2026", &key] {
+            assert_eq!(pw.check(given).unwrap().id, Some(first.id.clone()));
+        }
+        assert_eq!(pw.check("bureau-2026").unwrap().id, Some(second.id));
+
+        // Nom ou mot de passe repris entre-temps : rien n'est écrasé.
+        pw.remove(&first.id).unwrap();
+        let (third, _) = pw.create("parents", Some("autre-2026")).unwrap();
+        assert!(pw.restore(&first.id).is_err(), "nom repris");
+        pw.remove(&third.id).unwrap();
+        pw.create("Maison", Some("maison-2026")).unwrap();
+        assert!(pw.restore(&first.id).is_err(), "mot de passe repris");
+
+        // Au-delà de 30 jours, il n'est plus proposé, puis il est effacé.
+        for d in &mut pw.lock().deleted {
+            d.deleted -= KEEP_DELETED;
+        }
+        assert!(pw.deleted().is_empty() && pw.restore(&first.id).is_err());
+        pw.remove(&third.id);
+        let bureau = pw.list()[0].id.clone();
+        pw.remove(&bureau).unwrap();
+        assert_eq!(pw.lock().deleted.len(), 1);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Entrées réunies à la main depuis une sauvegarde : chacune a son sel.
+    #[test]
+    fn mixed_salts() {
+        let path = temp("sels");
+        let other = temp("sels-2");
+        let (a, b) = (
+            ClientPasswords::load(&path, None, None).unwrap(),
+            ClientPasswords::load(&other, None, None).unwrap(),
+        );
+        a.create("Un", Some("premier-2026")).unwrap();
+        b.create("Deux", Some("second-2026")).unwrap();
+        let moved = b.lock().passwords.remove(0);
+        a.lock().passwords.push(moved);
+        assert_eq!(a.check("premier-2026").unwrap().name, "Un");
+        assert_eq!(a.check("second-2026").unwrap().name, "Deux");
+        assert!(a.create("Trois", Some("second-2026")).is_err(), "déjà utilisé");
+        for p in [path, other] {
+            std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn journal_keeps_every_action() {
+        let path = temp("journal");
+        let pw = ClientPasswords::load(&path, None, None).unwrap();
+        let (view, _) = pw.create("Bureau", None).unwrap();
+        pw.journal("création", &view.id, "Bureau", "192.0.2.1:5000");
+        pw.journal("suppression", &view.id, "Nom\nsur deux lignes", "192.0.2.1:5001");
+        let text = std::fs::read_to_string(path.with_file_name(JOURNAL)).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["action"], "suppression");
+        assert_eq!(lines[1]["adresse"], "192.0.2.1:5001");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc(1_709_164_800), "2024-02-29T00:00:00Z");
+        assert_eq!(utc(1_798_630_900), "2026-12-30T11:41:40Z");
+        assert_eq!(utc(1_798_761_599), "2026-12-31T23:59:59Z");
     }
 
     #[test]

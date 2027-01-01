@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 1.0.4 — 2027-01-01
+
+Compatible avec les 0.3.x à 1.0.3 (même protocole) : clients et serveur peuvent être mis à jour séparément. Les applications sont identiques à la 1.0.2, seul le serveur change.
+
+- **Un mot de passe de client ne se supprime plus par erreur** : un double-clic sur « Supprimer » suffisait à l'effacer. Le tableau de bord ouvre maintenant une fenêtre qui nomme le mot de passe, et dont le bouton ne répond qu'après une seconde.
+- **Mot de passe supprimé récupérable pendant 30 jours** : bouton « Rétablir » dans le tableau de bord. Les appareils qui l'avaient enregistré n'ont rien à ressaisir.
+- **Journal des mots de passe** : chaque création, suppression et rétablissement est noté avec sa date et l'adresse de l'administrateur dans `mots-de-passe.journal`, à côté des données. Il est conservé quand le conteneur est remplacé.
+- Des mots de passe réunis depuis une sauvegarde fonctionnent tous : un seul était accepté quand leurs sels différaient.
+
 ## 1.0.3 — 2027-01-01
 
 Compatible avec les 0.3.x à 1.0.2 (même protocole) : clients et serveur peuvent être mis à jour séparément. Les applications sont identiques à la 1.0.2, seul le serveur change.

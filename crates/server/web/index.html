@@ -92,9 +92,25 @@
             <button id="pw-hide" class="btn btn-ghost btn-small" type="button">Masquer</button>
           </div>
         </div>
+        <div id="pw-deleted-box" class="deleted" hidden>
+          <h3>Supprimés récemment</h3>
+          <p class="muted">Refusés par le serveur, mais récupérables pendant 30 jours.</p>
+          <ul id="pw-deleted" class="links passwords"></ul>
+        </div>
       </section>
     </div>
   </main>
+
+  <dialog id="pw-delete" class="card confirm" aria-labelledby="pw-delete-title">
+    <h2 id="pw-delete-title">Supprimer le mot de passe <span id="pw-delete-name"></span> ?</h2>
+    <p>Les appareils qui l'utilisent ne pourront plus se connecter. Vous pourrez le rétablir pendant 30 jours.</p>
+    <p id="pw-delete-online" class="warning" hidden></p>
+    <p id="pw-delete-last" class="warning" hidden>C'est le dernier : sans mot de passe, n'importe qui pourra se connecter au serveur.</p>
+    <div class="row-actions">
+      <button id="pw-delete-cancel" class="btn btn-ghost" type="button" autofocus>Annuler</button>
+      <button id="pw-delete-ok" class="btn btn-danger" type="button">Supprimer</button>
+    </div>
+  </dialog>
 
   <footer class="footer muted">SynKeus · logiciel libre</footer>
   <script src="tableau.js"></script>

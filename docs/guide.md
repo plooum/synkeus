@@ -35,7 +35,7 @@ Ouvrez `https://<adresse du serveur>:8443/` dans un navigateur. Un avertissement
 
 ### Administrer
 
-La même adresse ouvre ensuite le tableau de bord, avec le mot de passe d'administration. Il montre les appareils en ligne et les sessions, et permet de créer un mot de passe par personne ou par groupe, supprimable à tout moment.
+La même adresse ouvre ensuite le tableau de bord, avec le mot de passe d'administration. Il montre les appareils en ligne et les sessions, et permet de créer un mot de passe par personne ou par groupe, supprimable à tout moment et récupérable pendant 30 jours.
 
 ### Ensuite
 

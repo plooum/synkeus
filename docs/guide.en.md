@@ -37,7 +37,7 @@ At the end, **write down what is displayed**: the address to enter in the applic
 
 ### Administer
 
-The same address then opens the dashboard, with the administration password. It shows the online devices and the sessions, and lets you create one password per person or per group, which you can delete at any time.
+The same address then opens the dashboard, with the administration password. It shows the online devices and the sessions, and lets you create one password per person or per group, which you can delete at any time and restore for 30 days (***Rétablir***).
 
 ### Afterwards
 
